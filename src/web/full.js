@@ -1689,7 +1689,7 @@ const unreadN = () => st.nF.some((n) => n.unread);
 S['a-history'] = () => {
   if (!isF()) return baseHist();
   const up = st.bkTabF === 'up', b = st.fb;
-  const past = st.past.map((p, i) => `<button class="listrow" data-act="sheet" data-arg="receiptF" data-arg2="${i}">${avF(p.manong, 44)}<div class="grow"><b>${CATS[p.cat].name}, ${TIERS_A[p.tier].name.toLowerCase()}</b><small>${dateOf(p)} • ${p.manong.name}</small></div><span class="f4amt"><b>${peso(p.total)}</b><small>Paid</small></span></button>`).join('');
+  const past = st.past.map((p, i) => `<button class="listrow" data-act="sheet" data-arg="receiptF" data-arg2="${i}">${avF(p.manong, 44)}<div class="grow"><b>${CATS[p.cat].name}, ${(p.tierName || TIERS_A[p.tier].name).toLowerCase()}</b><small>${dateOf(p)} • ${p.manong.name}</small></div><span class="f4amt"><b>${peso(p.total)}</b><small>Paid</small></span></button>`).join('');
   const active = b ? `<div class="list"><button class="listrow" data-act="openActiveF">${avF(b.m, 44)}<div class="grow"><b>${CATS[b.cat].name}, ${TIERS_A[b.tier].name.toLowerCase()}</b><small>${whenF(b)}</small><span style="display:block;margin-top:6px">${chipF(keyF(b))}</span></div>${ic('chevR')}</button></div>`
     : `<div class="f4empty"><img src="${A}illo-manong.png" alt="" /><b>Nothing booked yet</b><p>Your active Manong jobs will show up here.</p><button class="abtn center" data-act="tab" data-arg="a-home">Book a Manong</button></div>`;
   return tabsF(`${statusBar()}<div class="ohome">${topF('Bookings')}

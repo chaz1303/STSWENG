@@ -22,7 +22,14 @@ const request1 = {
   payment_method: 'gcash',
 };
 
-let store, app, token, id, hal, arthur;
+let store, app, token, id, hal, arthur, uploads;
+// Stands in for Supabase Storage (src/server/storage.js).
+const storage = {
+  origin: 'https://test.supabase.co',
+  upload: async (path, bytes, type) => uploads.push({ path, type }),
+  link: async (path) => `https://test.supabase.co/signed/${path}`,
+};
+const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64)]);
 const as = () => ({ Authorization: `Bearer ${token}` });
 const aide = (path, body, method = 'post') =>
   request(app)
@@ -33,8 +40,10 @@ const detail = async () => (await request(app).get(`/api/bookings/${id}`).set(as
 
 beforeEach(async () => {
   store = memoryStore();
+  uploads = [];
   app = createApp({
     store,
+    storage,
     secret: () => SECRET,
     authLimit: 1000,
     mockAide: true,
@@ -51,28 +60,31 @@ beforeEach(async () => {
   [hal, arthur] = store.aides.map((a) => a.id);
 });
 
-describe('offers (one round per Manong)', () => {
-  it('lets each Manong take the price or counter once, and the resident pick one', async () => {
+describe('Manong queue (marn, 2026-11-30)', () => {
+  it("queues Manongs at the resident's price in the order they accept; the resident picks one", async () => {
     const take = await aide('/offers', { aide_id: hal });
     expect(take.body.offer).toMatchObject({ price: 500, kind: 'accept', status: 'open' });
-    const counter = await aide('/offers', { aide_id: arthur, price: 525 });
-    expect(counter.body.offer).toMatchObject({ price: 525, kind: 'counter' });
-    expect((await aide('/offers', { aide_id: arthur, price: 600 })).body.error.code).toBe(
-      'CANNOT_OFFER',
-    );
+    const second = await aide('/offers', { aide_id: arthur });
+    expect(second.body.offer).toMatchObject({ price: 500, kind: 'accept' });
+    // No counter offers, and one place per Manong.
+    expect(
+      (await aide('/offers', { aide_id: arthur, price: 600 })).body.error.fields,
+    ).toHaveProperty('price');
+    expect((await aide('/offers', { aide_id: arthur })).body.error.code).toBe('CANNOT_OFFER');
 
     const d = await detail();
-    expect(d.offers.map((o) => [o.aide.full_name, o.price, o.kind])).toEqual([
-      ['Hal Jordan', 500, 'accept'],
-      ['Arthur Curry', 525, 'counter'],
+    expect(d.offers.map((o) => [o.aide.full_name, o.price])).toEqual([
+      ['Hal Jordan', 500],
+      ['Arthur Curry', 500],
     ]);
+    // The resident picks the second in line.
     const res = await request(app)
-      .post(`/api/bookings/${id}/offers/${counter.body.offer.id}/accept`)
+      .post(`/api/bookings/${id}/offers/${second.body.offer.id}/accept`)
       .set(as());
     expect(res.body.booking).toMatchObject({
       status: S.ACCEPTED,
       aide_id: arthur,
-      agreed_price: 525,
+      agreed_price: 500,
     });
     expect(store.offers.map((o) => o.status)).toEqual(['expired', 'accepted']);
     // Closed to new offers and to a second accept.
@@ -82,17 +94,18 @@ describe('offers (one round per Manong)', () => {
       .set(as());
     expect(again.body.error.code).toBe('OFFER_CLOSED');
   });
-  it('declines an offer and raises the request price, only upward and only while open', async () => {
-    const { offer } = (await aide('/offers', { aide_id: hal, price: 700 })).body;
+  it('lets the resident remove a Manong from the queue; the price is fixed', async () => {
+    const { offer } = (await aide('/offers', { aide_id: hal })).body;
     expect(
       (await request(app).post(`/api/bookings/${id}/offers/${offer.id}/decline`).set(as())).status,
     ).toBe(204);
-    const raise = (price_offer) =>
-      request(app).patch(`/api/bookings/${id}/offer`).set(as()).send({ price_offer });
-    expect((await raise(450)).body.error.fields).toHaveProperty('price_offer');
-    expect((await raise(560)).body.booking.price_offer).toBe(560);
-    // Arthur now takes the new price.
-    expect((await aide('/offers', { aide_id: arthur })).body.offer.price).toBe(560);
+    expect((await detail()).offers[0].status).toBe('declined');
+    // No raising the offer any more.
+    const raise = await request(app)
+      .patch(`/api/bookings/${id}/offer`)
+      .set(as())
+      .send({ price_offer: 600 });
+    expect(raise.status).toBe(404);
   });
   it("keeps one resident out of another's booking", async () => {
     const other = (
@@ -125,7 +138,7 @@ describe('after a Manong is booked', () => {
     const { offer } = (await aide('/offers', { aide_id: hal })).body;
     await request(app).post(`/api/bookings/${id}/offers/${offer.id}/accept`).set(as());
   });
-  it('runs on the way, arrived, chat, charges, done and the rating', async () => {
+  it('runs on the way, arrived, chat, billing, done and the rating', async () => {
     expect(
       (await aide('/progress', { aide_id: arthur, aide_status: 'arrived' }, 'patch')).status,
     ).toBe(409);
@@ -147,17 +160,31 @@ describe('after a Manong is booked', () => {
     expect(
       (await aide('/status', { aide_id: hal, status: S.IN_PROGRESS }, 'patch')).body.booking.status,
     ).toBe(S.IN_PROGRESS);
+    // Can't finish without billing first.
+    expect((await aide('/status', { aide_id: hal, status: S.COMPLETED }, 'patch')).status).toBe(
+      409,
+    );
+    expect(
+      (await aide('/status', { aide_id: hal, status: S.BILLING }, 'patch')).body.booking.status,
+    ).toBe(S.BILLING);
     const part = (await aide('/charges', { aide_id: hal, label: 'P-trap', amount: 180 })).body
       .charge;
-    const tape = (await aide('/charges', { aide_id: hal, label: 'Tape', amount: 35 })).body.charge;
-    const decide = (c, approved) =>
-      request(app).patch(`/api/bookings/${id}/charges/${c.id}`).set(as()).send({ approved });
-    expect((await decide(part, true)).body.charge.status).toBe('approved');
-    await decide(tape, false);
-    expect((await decide(tape, true)).status).toBe(404);
+    expect(part).toEqual(expect.objectContaining({ label: 'P-trap', amount: 180 }));
+    expect(part).not.toHaveProperty('status');
+    expect(part).not.toHaveProperty('aide_id');
+    await aide('/charges', { aide_id: hal, label: 'Tape', amount: 35 });
+    // The resident no longer approves charges.
+    expect(
+      (
+        await request(app)
+          .patch(`/api/bookings/${id}/charges/${part.id}`)
+          .set(as())
+          .send({ approved: true })
+      ).status,
+    ).toBe(404);
 
     // Can't rate before the Manong marks the job done.
-    const review = { rating: 5, praise: ['On time'], tip: 50, payment_method: 'cash' };
+    const review = { rating: 5, praise: ['On time'], payment_method: 'cash' };
     expect(
       (await request(app).post(`/api/bookings/${id}/review`).set(as()).send(review)).status,
     ).toBe(409);
@@ -167,17 +194,48 @@ describe('after a Manong is booked', () => {
 
     let d = await detail();
     expect(d.messages.map((m) => m.sender)).toEqual(['resident', 'aide']);
-    expect(d.total).toBe(500 + 180);
+    expect(d.total).toBe(500 + 180 + 35);
     const done = await request(app).post(`/api/bookings/${id}/review`).set(as()).send(review);
-    expect(done.body.booking).toMatchObject({ rating: 5, tip: 50, payment_method: 'cash' });
+    expect(done.body.booking).toMatchObject({ rating: 5, payment_method: 'cash' });
     expect(done.body.booking.reviewed_at).toBeTruthy();
     d = await detail();
-    expect(d.total).toBe(500 + 180 + 50);
+    expect(d.total).toBe(500 + 180 + 35);
     expect(
       (await request(app).post(`/api/bookings/${id}/review`).set(as()).send(review)).status,
     ).toBe(409);
     const list = (await request(app).get('/api/bookings').set(as())).body.bookings;
-    expect(list[0]).toMatchObject({ charges_total: 180, aide: { full_name: 'Hal Jordan' } });
+    expect(list[0]).toMatchObject({ charges_total: 215, aide: { full_name: 'Hal Jordan' } });
+  });
+  it('sends photos in chat, checked by their bytes, with signed links', async () => {
+    const photo = (bytes, type = 'image/jpeg') =>
+      request(app)
+        .post(`/api/bookings/${id}/photos`)
+        .set(as())
+        .set('Content-Type', type)
+        .send(bytes);
+    const sent = await photo(JPEG);
+    expect(sent.status).toBe(201);
+    expect(sent.body.message).toMatchObject({ sender: 'resident', type: 'IMAGE', body: null });
+    expect(sent.body.message.image_url).toBe(`https://test.supabase.co/signed/${uploads[0].path}`);
+    expect(uploads[0]).toMatchObject({
+      path: expect.stringMatching(new RegExp(`^${id}/.+[.]jpg$`)),
+      type: 'image/jpeg',
+    });
+    // Named a JPEG but isn't one.
+    expect((await photo(Buffer.from('<svg onload=alert(1)>'.padEnd(40)))).status).toBe(400);
+    expect((await photo(Buffer.concat([JPEG, Buffer.alloc(2.1 * 1024 * 1024)]))).status).toBe(413);
+    const fromAide = await request(app)
+      .post(`/api/mock-aide/bookings/${id}/photos?aide_id=${hal}`)
+      .set({ 'X-Mock-Aide-Key': KEY, 'Content-Type': 'image/jpeg' })
+      .send(JPEG);
+    expect(fromAide.body.message).toMatchObject({ sender: 'aide', type: 'IMAGE' });
+    const wrong = await request(app)
+      .post(`/api/mock-aide/bookings/${id}/photos?aide_id=${arthur}`)
+      .set({ 'X-Mock-Aide-Key': KEY, 'Content-Type': 'image/jpeg' })
+      .send(JPEG);
+    expect(wrong.status).toBe(409);
+    expect((await detail()).messages.map((m) => m.image_url).filter(Boolean)).toHaveLength(2);
+    expect(uploads).toHaveLength(2);
   });
   it('lets the Manong back out before starting, reopening the request', async () => {
     const { offer } = (await aide('/offers', { aide_id: arthur })).body ?? {};
@@ -189,7 +247,7 @@ describe('after a Manong is booked', () => {
       agreed_price: null,
     });
     expect(store.offers[0].status).toBe('withdrawn');
-    expect((await aide('/offers', { aide_id: arthur, price: 520 })).status).toBe(201);
+    expect((await aide('/offers', { aide_id: arthur })).status).toBe(201);
     expect((await aide('/withdraw', { aide_id: hal })).status).toBe(409);
   });
   it('validates aide input', async () => {
@@ -210,9 +268,7 @@ describe('after a Manong is booked', () => {
 });
 
 describe('offer rules, start date and cancel reason (marn, 2026-11-14)', () => {
-  it('lets a Manong offer only on his services, never below the resident', async () => {
-    const below = await aide('/offers', { aide_id: hal, price: 480 });
-    expect(below.body.error.fields.price).toMatch(/at least ₱500/);
+  it('lets a Manong accept only his own services', async () => {
     const cleaning = (
       await request(app)
         .post('/api/bookings')

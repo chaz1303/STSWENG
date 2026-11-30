@@ -183,10 +183,21 @@ describe('bookings', () => {
       service_type: 'STANDARD',
       booking_type: 'scheduled',
       scheduled_for: '2099-01-01T02:30:00Z',
+      price_offer: 1200,
     });
     expect(sched.body.booking.status).toBe(S.PENDING_CONFIRMATION);
     const list = await request(app).get('/api/bookings').set(as(token));
     expect(list.body.bookings.map((b) => b.category)).toEqual(['cleaning', 'plumbing']);
+  });
+  it('refuses a price below the base price, and takes the base price itself', async () => {
+    const token = await tokenFor(juan);
+    const low = await book(token, { ...plumbing, price_offer: 249 });
+    expect([low.status, low.body.error.fields.price_offer]).toEqual([
+      400,
+      "Your price can't be below the ₱250 base price.",
+    ]);
+    expect(store.bookings).toHaveLength(0);
+    expect((await book(token, { ...plumbing, price_offer: 250 })).status).toBe(201);
   });
   it("never shows or cancels someone else's booking", async () => {
     const [juanToken, mariaToken] = [await tokenFor(juan), await tokenFor(maria)];
