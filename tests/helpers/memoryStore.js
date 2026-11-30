@@ -58,6 +58,7 @@ export function memoryStore() {
   const offers = [];
   const charges = [];
   const messages = [];
+  const attachments = [];
   const without = (key) => (row) =>
     Object.fromEntries(Object.entries(row).filter(([k]) => k !== key));
   const pub = without('password_hash');
@@ -183,6 +184,7 @@ export function memoryStore() {
         aide_status: null,
         eta_minutes: null,
         reviewed_at: null,
+        payment_status: null,
         ...b,
         address: formatUnitAddress(unitOut(units.find((u) => u.id === b.unit_id))),
         condo_id: units.find((u) => u.id === b.unit_id).condo_building_id,
@@ -215,6 +217,7 @@ export function memoryStore() {
           .map((o) => ({ ...o, aide: aideById(o.aide_id) })),
         charges: charges.filter((c) => c.booking_id === id),
         messages: messages.filter((m) => m.booking_id === id && m.aide_id === b.aide_id),
+        attachments: attachments.filter((a) => a.booking_id === id),
       };
     },
     async acceptOffer(resident_id, bookingId, offerId) {
@@ -268,6 +271,22 @@ export function memoryStore() {
       return own(b);
     },
 
+    async expireRequests(minutes) {
+      const cutoff = Date.now() - minutes * 60 * 1000;
+      const ended = bookings.filter(
+        (b) =>
+          !b.aide_id &&
+          ((b.status === 'Requested' && Date.parse(b.created_at) < cutoff) ||
+            (b.status === 'Pending Confirmation' && Date.parse(b.scheduled_for) <= Date.now())),
+      );
+      for (const b of ended) {
+        b.status = 'Declined';
+        for (const o of offers)
+          if (o.booking_id === b.id && o.status === 'open') o.status = 'expired';
+      }
+      return ended.length;
+    },
+
     async aideList() {
       return aides;
     },
@@ -307,14 +326,44 @@ export function memoryStore() {
           offers: of(offers),
           charges: of(charges),
           messages: of(messages),
+          attachments: of(attachments),
           history: [], // the status history is written by a database trigger
         };
       });
     },
+    // No admin disbursements here, so nothing is kept.
     async aideDeleteAllBookings() {
       const n = bookings.length;
-      for (const rows of [bookings, offers, charges, messages]) rows.splice(0);
-      return n;
+      for (const rows of [bookings, offers, charges, messages, attachments]) rows.splice(0);
+      return { deleted: n, kept: 0 };
+    },
+    async aideMarkPaid(id, aide_id) {
+      const b = bookings.find((x) => x.id === id && x.aide_id === aide_id);
+      if (!b || b.status !== 'Completed' || b.payment_status === 'paid') return null;
+      b.payment_status = 'paid';
+      const extra = charges.filter((c) => c.booking_id === id).reduce((s, c) => s + c.amount, 0);
+      return {
+        id: randomUUID(),
+        booking_id: id,
+        payment_status: 'paid',
+        amount: (b.agreed_price ?? b.base_price) + extra,
+        payment_method: b.payment_method ?? 'cash',
+        paid_at: now(),
+      };
+    },
+    async addAttachment(resident_id, booking_id, file_url, max) {
+      const b = bookings.find((x) => x.id === booking_id && x.resident_id === resident_id);
+      const count = attachments.filter((a) => a.booking_id === booking_id).length;
+      if (!b || !OPEN.includes(b.status) || count >= max) return null;
+      const row = { id: randomUUID(), booking_id, file_url, created_at: now() };
+      attachments.push(row);
+      return row;
+    },
+    async removeAttachment(id) {
+      attachments.splice(
+        attachments.findIndex((a) => a.id === id),
+        1,
+      );
     },
     // Joins the queue at the resident's price, like the SQL (no counters).
     async aideMakeOffer(booking_id, aide_id) {

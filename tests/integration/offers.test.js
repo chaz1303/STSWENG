@@ -133,6 +133,42 @@ describe('Manong queue (marn, 2026-11-30)', () => {
   });
 });
 
+describe('request photos (U04)', () => {
+  const add = (bytes, bookingId = id) =>
+    request(app)
+      .post(`/api/bookings/${bookingId}/attachments`)
+      .set({ ...as(), 'Content-Type': 'image/jpeg' })
+      .send(bytes);
+  it('takes up to 3 photos while nobody is booked, with signed links for both apps', async () => {
+    const first = await add(JPEG);
+    expect(first.status).toBe(201);
+    expect(first.body.attachment.image_url).toBe(
+      `https://test.supabase.co/signed/${uploads[0].path}`,
+    );
+    expect(uploads[0].path).toMatch(new RegExp(`^${id}/request/[0-9a-f-]{36}\\.jpg$`));
+    expect((await add(Buffer.from('not a photo'.padEnd(40)))).status).toBe(400);
+    await add(JPEG);
+    await add(JPEG);
+    const full = await add(JPEG);
+    expect([full.status, full.body.error.code]).toEqual([409, 'CANNOT_ADD_PHOTO']);
+    expect(uploads).toHaveLength(3); // the refused one uploaded nothing
+    expect((await detail()).attachments).toHaveLength(3);
+    const listed = (
+      await request(app).get('/api/mock-aide/bookings').set({ 'X-Mock-Aide-Key': KEY })
+    ).body.bookings[0].attachments;
+    expect(listed.map((a) => a.image_url)).toEqual(
+      uploads.map((u) => `https://test.supabase.co/signed/${u.path}`),
+    );
+  });
+  it("refuses photos once a Manong is booked, and on someone else's request", async () => {
+    const { offer } = (await aide('/offers', { aide_id: hal })).body;
+    await request(app).post(`/api/bookings/${id}/offers/${offer.id}/accept`).set(as());
+    expect((await add(JPEG)).body.error.code).toBe('CANNOT_ADD_PHOTO');
+    expect((await add(JPEG, '00000000-0000-0000-0000-000000000000')).status).toBe(404);
+    expect(uploads).toHaveLength(0);
+  });
+});
+
 describe('after a Manong is booked', () => {
   beforeEach(async () => {
     const { offer } = (await aide('/offers', { aide_id: hal })).body;
@@ -205,6 +241,22 @@ describe('after a Manong is booked', () => {
     ).toBe(409);
     const list = (await request(app).get('/api/bookings').set(as())).body.bookings;
     expect(list[0]).toMatchObject({ charges_total: 215, aide: { full_name: 'Hal Jordan' } });
+  });
+  it('lets only the booked Manong mark the finished job paid, once', async () => {
+    expect((await aide('/paid', { aide_id: hal })).status).toBe(409); // not finished yet
+    for (const status of ['In Progress', 'Billing'])
+      await aide('/status', { aide_id: hal, status }, 'patch');
+    await aide('/charges', { aide_id: hal, label: 'Washer', amount: 30 });
+    await aide('/status', { aide_id: hal, status: 'Completed' }, 'patch');
+    expect((await detail()).booking.payment_status).toBeNull();
+    expect((await aide('/paid', { aide_id: arthur })).status).toBe(409);
+    const paid = await aide('/paid', { aide_id: hal });
+    expect([paid.status, paid.body.payment]).toEqual([
+      201,
+      expect.objectContaining({ payment_status: 'paid', amount: 530, payment_method: 'gcash' }),
+    ]);
+    expect((await detail()).booking.payment_status).toBe('paid');
+    expect((await aide('/paid', { aide_id: hal })).status).toBe(409);
   });
   it('sends photos in chat, checked by their bytes, with signed links', async () => {
     const photo = (bytes, type = 'image/jpeg') =>
@@ -348,7 +400,7 @@ describe('DELETE /api/mock-aide/bookings (clean sweep)', () => {
       request(app).delete('/api/mock-aide/bookings').set({ 'X-Mock-Aide-Key': KEY }).send(body);
     expect((await sweep({})).body.error.fields).toHaveProperty('confirm');
     expect(store.bookings).toHaveLength(1);
-    expect((await sweep({ confirm: 'DELETE' })).body).toEqual({ deleted: 1 });
+    expect((await sweep({ confirm: 'DELETE' })).body).toEqual({ deleted: 1, kept: 0 });
     expect([store.bookings.length, store.offers.length]).toEqual([0, 0]);
     // Residents keep their accounts; the deleted booking just reads as missing.
     expect((await request(app).get(`/api/bookings/${id}`).set(as())).status).toBe(404);

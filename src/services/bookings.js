@@ -10,6 +10,11 @@ const str = (v) => (typeof v === 'string' ? v.trim() : '');
 // lists two of these four; the other two are the ones its comment says U13 implies.
 export const CANCELLABLE = [S.REQUESTED, S.PENDING_CONFIRMATION, S.ACCEPTED, S.CONFIRMED];
 export const canCancel = (status) => CANCELLABLE.includes(status);
+// A request nobody is booked for ends as Declined (marn, 2026-12-01): on-demand after this many
+// minutes, scheduled once its start time passes.
+export const REQUEST_EXPIRY_MINUTES = 15;
+// Photos a resident can add to one request (U04).
+export const MAX_REQUEST_PHOTOS = 3;
 
 // Returns { value } ready to store, or { fields } naming each bad field.
 export function validateBooking(body, now = new Date()) {

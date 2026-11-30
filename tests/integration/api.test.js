@@ -189,6 +189,29 @@ describe('bookings', () => {
     const list = await request(app).get('/api/bookings').set(as(token));
     expect(list.body.bookings.map((b) => b.category)).toEqual(['cleaning', 'plumbing']);
   });
+  it('ends requests nobody took: on-demand after 15 minutes, scheduled at its start time', async () => {
+    const token = await tokenFor(juan);
+    const stale = (await book(token, plumbing)).body.booking.id;
+    const fresh = (await book(token, plumbing)).body.booking.id;
+    const late = (
+      await book(token, {
+        ...plumbing,
+        booking_type: 'scheduled',
+        scheduled_for: '2099-01-01T02:30:00Z',
+      })
+    ).body.booking.id;
+    const row = (id) => store.bookings.find((b) => b.id === id);
+    row(stale).created_at = new Date(Date.now() - 16 * 60 * 1000).toISOString();
+    row(late).scheduled_for = new Date(Date.now() - 60 * 1000).toISOString();
+    const sweeping = createApp({ store, secret: () => SECRET, authLimit: 1000, sweepEveryMs: 0 });
+    const list = (await request(sweeping).get('/api/bookings').set(as(token))).body.bookings;
+    const status = Object.fromEntries(list.map((b) => [b.id, b.status]));
+    expect([status[stale], status[fresh], status[late]]).toEqual([
+      S.DECLINED,
+      S.REQUESTED,
+      S.DECLINED,
+    ]);
+  });
   it('refuses a price below the base price, and takes the base price itself', async () => {
     const token = await tokenFor(juan);
     const low = await book(token, { ...plumbing, price_offer: 249 });

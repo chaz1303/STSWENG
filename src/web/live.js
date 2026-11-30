@@ -48,6 +48,8 @@ if (APP5) {
     return b ? (b.agreed_price ?? b.price_offer ?? b.base_price ?? 0) : priceA();
   };
   const total5 = () => agreed5() + charges5().reduce((a, c) => a + c.amount, 0);
+  // The Manong marks the job paid once he has the money (no payment gateway).
+  const paid5 = () => Boolean(st.live && st.live.booking.payment_status === 'paid');
   const openOffers5 = () => (st.live ? st.live.offers.filter((o) => o.status === 'open') : []);
   // The prototype's templates drop these strings into HTML unescaped, so no tags may get through.
   const plain = (s) => String(s ?? '').replace(/[<>]/g, '');
@@ -93,6 +95,10 @@ if (APP5) {
     return d;
   };
   slotsF = (day) => TIMES.filter((t) => slotAt(day, t) - Date.now() > 30 * 60 * 1000);
+  // Every service shows the contract durations (U06; marn, 2026-12-01): Checkup 15 min, Standard 30 to
+  // 60 min, Major 1+ hours. Cleaning and moving had their own estimates, and screens disagreed.
+  for (const c of Object.keys(DUR3_CAT)) delete DUR3_CAT[c];
+  Object.assign(FD, { quick: DUR3.q, standard: DUR3.s, major: DUR3.m });
   // Plumbing kept the prototype's own tier copy and durations; use the contract durations (U06) and
   // the plumbing wording, like every other service.
   for (const [k, c] of [['quick', 'q'], ['standard', 's'], ['major', 'm']]) {
@@ -185,7 +191,7 @@ if (APP5) {
       tierName: b.category !== 'plumbing' && CAT3[b.category] ? cap5(CAT3[b.category].tiers[TIER_OF[b.service_type][0]].name) : TIERS_PLUMB5[TIER_OF[b.service_type]].name,
       title: `${CATS[b.category] ? CATS[b.category].name : b.category} on ${MON[new Date(b.created_at).getMonth()]} ${new Date(b.created_at).getDate()}`,
       manong: manong5(b.aide), total: (b.agreed_price ?? b.price_offer ?? b.base_price ?? 0) + (b.charges_total || 0),
-      agreed: b.agreed_price ?? b.price_offer ?? b.base_price ?? 0, extras: b.charges_total || 0, pay: b.payment_method,
+      agreed: b.agreed_price ?? b.price_offer ?? b.base_price ?? 0, extras: b.charges_total || 0, pay: b.payment_method, unpaid: b.payment_status !== 'paid',
     }));
   }
   // Signed in: units, bookings and the open booking. flow5.js calls sync5 after log-in and on Bookings.
@@ -329,7 +335,7 @@ if (APP5) {
   // Confirm: the price is the minimum payment; Manongs accept it and queue, nobody haggles.
   const confirmLive = S['a-confirm'];
   S['a-confirm'] = () => confirmLive().replace('<small>Your price offer</small>', '<small>Your price (minimum payment)</small>')
-    .replace(/<p>Verified technicians nearby will review your request\.[^<]*<\/p>/, "<p>Verified Manongs nearby who accept your price join a queue, and you pick one. Parts or extra work are added after the job, only if you approve them.</p>");
+    .replace(/<p>Verified technicians nearby will review your request\.[^<]*<\/p>/, "<p>Verified Manongs nearby who accept your price join a queue, and you pick one. Parts or extra work your Manong logs after the job are added to your bill.</p>");
   const homeLive = S['a-home'];
   S['a-home'] = () => homeLive().replace(/<h2 class="f4h">Recent jobs in your building<\/h2><div class="f4jobs">[\s\S]*?<\/div>/, '');
 
@@ -348,8 +354,11 @@ if (APP5) {
     ${cards || '<p class="f5wait">Manongs nearby are reviewing your request. Those who accept show up here, first come first listed.</p>'}
     <button class="f5card f5warr" data-act="sheet" data-arg="warranty5"><span class="ic">${i5('ic-warranty')}</span><span class="grow"><b>Mang Juan Labor Warranty</b><small>Every booking covers 7-day labor back guarantee</small></span>${i5('ic-chev')}</button>
   </div>
-  <div class="f5cta"><button class="f5stop" data-act="cancelFind5">${i5('ic-x-big')}<span>Cancel Request</span></button></div>${homeBar}`;
+  <div class="f5cta"><button class="f5stop" data-act="sheet" data-arg="cancelFind5">${i5('ic-x-big')}<span>Cancel Request</span></button></div>${homeBar}`;
   };
+  // One tap used to cancel at once; ask first, like the Bookings tab does.
+  SHEETS.cancelFind5 = () => `<h3>Cancel this request?</h3><p class="sub">Manongs in the queue are let go. Nothing is charged.</p>
+  <div class="stack"><button class="btn danger" data-act="cancelFind5">Cancel request</button><button class="btn secondary" data-act="closeSheet">Keep waiting</button></div>`;
   AFTER['a-finding'] = () => {}; // no sample offers on a timer; the poll brings real ones
 
   // Tracking: ETA and arrival come from the Manong. Only he can mark the job done.
@@ -363,7 +372,9 @@ if (APP5) {
   const foundLive = S['a-found'];
   S['a-found'] = () => {
     const b = st.live && st.live.booking, ref = ref5(b && b.id);
-    let h = foundLive().replace(/<button class="abtn center" data-act="jobDoneA"[\s\S]*?<\/button>/, '').replace(/MJ-8821/g, ref);
+    // No GPS: the status comes from what the Manong taps on his side.
+    let h = foundLive().replace(/<button class="abtn center" data-act="jobDoneA"[\s\S]*?<\/button>/, '').replace(/MJ-8821/g, ref)
+      .replace('Real-time dispatch & GPS updates to your door.', 'Updates as your Manong heads over and works.');
     if (b && b.status === 'In Progress') h = h.replace('Manong is at your door', 'Job in progress').replace('Manong Has Arrived', 'Job In Progress');
     if (b && b.status === 'Billing') {
       h = h.replace('Manong is at your door', 'Preparing your bill').replace('Manong Has Arrived', 'Work Done');
@@ -390,7 +401,7 @@ if (APP5) {
     if (!p) return '<h3>Receipt not found</h3><button class="btn secondary" data-act="closeSheet">Close</button>';
     const row = (k, v) => `<div><span>${k}</span><span>${v}</span></div>`;
     return `<h3>${esc(CATS[p.cat].name)}, ${esc(p.tierName.toLowerCase())}</h3><p class="sub">${p.id} • ${esc(p.title.replace(/^.* on /, ''))} • ${esc(p.manong.name)}</p>
-  <div class="greybox kv" style="margin-bottom:16px">${row('Agreed price', peso(p.agreed))}${p.extras ? row('Extra charges', peso(p.extras)) : ''}${row('Paid', `<b>${peso(p.total)}</b>`)}${row('Payment', p.pay === 'gcash' ? 'GCash' : 'Cash')}</div>
+  <div class="greybox kv" style="margin-bottom:16px">${row('Agreed price', peso(p.agreed))}${p.extras ? row('Extra charges', peso(p.extras)) : ''}${row('Total', `<b>${peso(p.total)}</b>`)}${row('Payment', `${p.pay === 'gcash' ? 'GCash' : 'Cash'}, ${p.unpaid ? 'not paid yet' : 'paid'}`)}</div>
   <div class="stack"><button class="btn primary" data-act="rebookF" data-arg="${i}">Book ${esc(p.manong.first)} again</button><button class="btn secondary" data-act="closeSheet">Close</button></div>`;
   };
 
@@ -408,10 +419,17 @@ if (APP5) {
     const rows = `<div><span>Agreed price</span><span>${peso(agreed5())}</span></div>${charges5().map((c) => `<div><span>${esc(c.label)}</span><span>${peso(c.amount)}</span></div>`).join('')}`;
     st.tip = 0;
     return sumLive().replace(/<div><span>Duration<\/span><span>35 mins<\/span><\/div>/, rows).replace(/#MJ-8821/g, '#' + ref5(st.bid))
-      .replace(/<section class="card">\s*<div style="display:flex;gap:8px;align-items:center"><span style="color:#7a5a00">[\s\S]*?<\/section>/, '');
+      .replace(/<section class="card">\s*<div style="display:flex;gap:8px;align-items:center"><span style="color:#7a5a00">[\s\S]*?<\/section>/, '')
+      // There is no payment gateway or escrow: the resident pays the Manong directly.
+      .replace('GCASH PAID', paid5() ? 'PAID BY GCASH' : 'PAY BY GCASH').replace('PAY IN CASH', paid5() ? 'PAID IN CASH' : 'PAY IN CASH')
+      .replace('GCash (Paid Escrow)', 'GCash to your Manong');
   };
+  const payLive = SHEETS.payA;
+  SHEETS.payA = (s) => payLive(s).replace('Held in escrow until the job is done', 'Send to your Manong after the job');
   const thanksLive = S['a-thanks'];
-  S['a-thanks'] = () => thanksLive().replace(/(<span>Total paid<\/span><b>)[^<]*(<\/b>)/, `$1${peso(st.paid5)}$2`);
+  // No email is sent (no email provider yet), so don't say one was.
+  S['a-thanks'] = () => thanksLive().replace(/<span>Total paid<\/span><b>[^<]*<\/b>/, `<span>${st.paidOk5 ? 'Total paid' : 'Total to pay'}</span><b>${peso(st.paid5)}</b>`)
+    .replace(/ We sent the receipt to [^<]*\./, ' You can download the receipt below.');
 
   // Messages: the chat with the booked Manong, or nothing yet.
   S['a-messages'] = () => {
@@ -479,12 +497,30 @@ if (APP5) {
     }).then(({ booking }) => {
       st.bid = booking.id;
       st.live = null;
+      photos5(booking.id, st.photosA.slice());
       return refresh5();
     }).catch((e) => {
       if (st.screen === 'a-finding') go('a-confirm', { replace: true });
       err5(e);
     });
   };
+  // U04: the request's photos go up once it is saved, each shrunk to a JPEG under the server's 2 MB.
+  // They are data URLs from the file picker (the CSP blocks fetch() on data:, so decode by hand).
+  async function photos5(id, list) {
+    const blobOf = (url) => {
+      const [head, b64] = url.split(',');
+      return new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: head.slice(5).split(';')[0] });
+    };
+    let failed = 0;
+    for (const p of list.filter((x) => String(x.src).startsWith('data:'))) {
+      try {
+        await api5('POST', `/bookings/${id}/attachments`, await shrink5(blobOf(p.src)));
+      } catch {
+        failed++;
+      }
+    }
+    if (failed) toast(`${failed} photo${failed > 1 ? 's' : ''} couldn't be added to your request`);
+  }
   unbook5 = () => {
     const id = st.bid, reason = st.cxReason5 || null;
     drop5({ cxReason5: null });
@@ -492,7 +528,7 @@ if (APP5) {
   };
   Object.assign(ACT, {
     social(n) {
-      if (n !== 'Google') return toast(`${n} sign-in isn't available yet. Log in with your mobile number.`);
+      // Google, Facebook and Apple are all debug sign-ins for now (marn, 2026-12-01): they open Enzo.
       st.guest = false;
       api5('POST', '/auth/google-debug').then(({ token, resident }) => {
         saveToken5(token);
@@ -582,7 +618,8 @@ if (APP5) {
       if (!b) return go('a-home', { reset: true, replace: true });
       api5('POST', `/bookings/${b.id}/review`, { rating: st.stars, praise: st.praise.slice(0, 6), review: st.review, payment_method: st.pay }).then(() => {
         st.paid5 = total5();
-        drop5({ review: '' });
+        st.paidOk5 = paid5();
+        drop5({ review: '', pickManong: st.pickManong }); // the thanks screen still names him
         go('a-thanks', { replace: true });
         sync5();
       }).catch(err5);
