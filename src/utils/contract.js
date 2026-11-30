@@ -16,6 +16,7 @@ export const BOOKING_STATES = Object.freeze({
   ACCEPTED: 'Accepted',
   CONFIRMED: 'Confirmed',
   IN_PROGRESS: 'In Progress',
+  BILLING: 'Billing',
   COMPLETED: 'Completed',
   DECLINED: 'Declined',
   CANCELLED: 'Cancelled',
@@ -25,16 +26,19 @@ const S = BOOKING_STATES;
 
 // Exactly as written in the PDF. Not listed there, though U13 implies them:
 // on-demand Accepted -> Cancelled, scheduled Pending Confirmation -> Cancelled. Open with Team 2.
+// Billing (agreed by both PMs, 2026-11-30): after the job the Manong logs extra charges, then finishes.
 export const TRANSITIONS = Object.freeze({
   [BOOKING_TYPES.ON_DEMAND]: {
     [S.REQUESTED]: [S.ACCEPTED, S.DECLINED, S.CANCELLED],
     [S.ACCEPTED]: [S.IN_PROGRESS],
-    [S.IN_PROGRESS]: [S.COMPLETED],
+    [S.IN_PROGRESS]: [S.BILLING],
+    [S.BILLING]: [S.COMPLETED],
   },
   [BOOKING_TYPES.SCHEDULED]: {
     [S.PENDING_CONFIRMATION]: [S.CONFIRMED, S.DECLINED],
     [S.CONFIRMED]: [S.IN_PROGRESS, S.CANCELLED],
-    [S.IN_PROGRESS]: [S.COMPLETED],
+    [S.IN_PROGRESS]: [S.BILLING],
+    [S.BILLING]: [S.COMPLETED],
   },
 });
 

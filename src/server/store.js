@@ -65,8 +65,11 @@ const aideJson = (a) =>
      'full_name', ${a}.full_name, 'skills', ${a}.skills, 'rating', ${a}.rating,
      'jobs_count', ${a}.jobs_count, 'photo', ${a}.photo, 'vehicle', ${a}.vehicle) END`;
 const OFFER = 'booking_offer_id AS id, booking_id, aide_id, price, kind, status, created_at';
-const CHARGE = 'booking_charge_id AS id, booking_id, aide_id, label, amount, status, created_at';
-const MESSAGE = 'booking_message_id AS id, booking_id, aide_id, sender, body, created_at';
+// Charges have no approval and no aide_id (migration 009): the Manong logs them while billing.
+const CHARGE = 'booking_charge_id AS id, booking_id, label, amount, created_at';
+// A photo message has no body; attachment_url is its path in the chat-images bucket.
+const MESSAGE =
+  'booking_message_id AS id, booking_id, aide_id, sender, body, message_type AS type, attachment_url, created_at';
 
 const UNIT_FROM = `usr_resident_addresses ra JOIN usr_condominiums co ON co.condo_building_id = ra.condo_building_id`;
 const UNIT = `ra.resident_address_id AS id, co.name AS building, ra.tower, ra.floor, ra.unit_number, co.street,
@@ -345,12 +348,12 @@ export function pgStore(getDb) {
         resident(residentId),
       );
     },
-    // U18. Each with its Manong and the approved extra charges, for history and receipts.
+    // U18. Each with its Manong and the extra charges, for history and receipts.
     listBookings(residentId) {
       return q(
         `SELECT ${BOOKING}, ${aideJson('a')} AS aide,
            (SELECT COALESCE(sum(c.amount), 0) FROM usr_booking_charges c
-            WHERE c.booking_id = b.booking_id AND c.status = 'approved') AS charges_total
+            WHERE c.booking_id = b.booking_id) AS charges_total
          FROM ${BOOKING_FROM} LEFT JOIN ${AIDES} a ON a.id = b.aide_id
          WHERE b.resident_id = $1 ORDER BY b.created_at DESC LIMIT 100`,
         [residentId],
@@ -426,22 +429,12 @@ export function pgStore(getDb) {
       );
       return rows.length > 0;
     },
-    // U14: the resident approves or declines a pending extra charge.
-    decideCharge(residentId, bookingId, chargeId, approved) {
+    // Text, or a photo already uploaded to the chat-images bucket (attachment_url = its path).
+    addMessage({ booking_id, aide_id, sender, body = null, attachment_url = null }) {
       return one(
-        `UPDATE usr_booking_charges c SET status = $4 FROM usr_bookings b
-         WHERE c.booking_charge_id = $1 AND c.booking_id = $2 AND b.booking_id = c.booking_id
-           AND b.resident_id = $3 AND c.status = 'pending'
-         RETURNING ${CHARGE.split(', ')
-           .map((k) => `c.${k}`)
-           .join(', ')}`,
-        [chargeId, bookingId, residentId, approved ? 'approved' : 'declined'],
-      );
-    },
-    addMessage({ booking_id, aide_id, sender, body }) {
-      return one(
-        `INSERT INTO usr_booking_messages (booking_id, aide_id, sender, body) VALUES ($1, $2, $3, $4) RETURNING ${MESSAGE}`,
-        [booking_id, aide_id, sender, body],
+        `INSERT INTO usr_booking_messages (booking_id, aide_id, sender, body, message_type, attachment_url)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${MESSAGE}`,
+        [booking_id, aide_id, sender, body, attachment_url ? 'IMAGE' : 'TEXT', attachment_url],
       );
     },
     // U16, U17: closes a completed booking with the rating and payment method. Once only.
@@ -600,7 +593,7 @@ export function pgStore(getDb) {
       );
     },
     // The assigned Manong backs out before starting: the request opens again, with the other
-    // Manongs' offers back in play. His extra charges are voided so they never reach the next bill.
+    // Manongs' offers back in play. He can't have charges yet: those come after the job starts.
     aideWithdraw(id, aideId) {
       return tx(async (t) => {
         const [row] = await t(
@@ -615,20 +608,16 @@ export function pgStore(getDb) {
            WHERE booking_id = $1 AND (aide_id = $2 OR status = 'expired')`,
           [id, aideId],
         );
-        await t(
-          `UPDATE usr_booking_charges SET status = 'void'
-           WHERE booking_id = $1 AND aide_id = $2 AND status IN ('pending', 'approved')`,
-          [id, aideId],
-        );
         return get(t, id);
       }, aide(aideId));
     },
+    // Parts and extra work, logged once the job has started (In Progress or Billing). No approval.
     aideAddCharge(id, aideId, { label, amount }) {
       return one(
-        `INSERT INTO usr_booking_charges (booking_id, aide_id, label, amount)
-         SELECT booking_id, aide_id, $3, $4 FROM usr_bookings WHERE booking_id = $1 AND aide_id = $2 AND status = ANY($5)
+        `INSERT INTO usr_booking_charges (booking_id, label, amount)
+         SELECT booking_id, $3, $4 FROM usr_bookings WHERE booking_id = $1 AND aide_id = $2 AND status = ANY($5)
          RETURNING ${CHARGE}`,
-        [id, aideId, label, amount, [...ASSIGNED, S.IN_PROGRESS]],
+        [id, aideId, label, amount, [S.IN_PROGRESS, S.BILLING]],
       );
     },
     // Only from the status the aide saw, so a resident's cancel in between wins.

@@ -129,9 +129,22 @@ export function validateReview(body) {
   return result(fields, { rating: b.rating, praise, review, payment_method });
 }
 
-// U15: the agreed price (the resident's minimum, or the base price) plus approved charges.
+// U15: the agreed price (the resident's minimum, or the base price) plus every extra charge the
+// Manong logged while billing. The resident doesn't approve them (agreed by both PMs, 2026-11-30).
 export function billTotal(booking, charges = []) {
   const price = booking.agreed_price ?? booking.price_offer ?? booking.base_price ?? 0;
-  const extra = charges.filter((c) => c.status === 'approved').reduce((a, c) => a + c.amount, 0);
-  return price + extra;
+  return price + charges.reduce((a, c) => a + c.amount, 0);
+}
+
+// A chat photo's type from its first bytes, never from the header the client sent: JPEG, PNG or
+// WebP, else null. Returns the content type and the file extension.
+export function imageType(bytes) {
+  if (!Buffer.isBuffer(bytes) || bytes.length < 12) return null;
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff)
+    return { type: 'image/jpeg', ext: 'jpg' };
+  if (bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])))
+    return { type: 'image/png', ext: 'png' };
+  if (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP')
+    return { type: 'image/webp', ext: 'webp' };
+  return null;
 }

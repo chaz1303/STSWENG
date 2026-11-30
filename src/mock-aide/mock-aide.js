@@ -1,7 +1,7 @@
 // Mock aide side: act as one Manong and answer requests through /api/mock-aide. Take the resident's
 // request to join its queue (no counter offers: the resident's price is the minimum, settled after
-// the job), get notified of new requests for your services, then for the job you win: on the way / arrived, chat, extra charges, start,
-// job done, or back out. Refreshes every 4 seconds without losing what you are typing.
+// the job), get notified of new requests for your services, then for the job you win: on the way / arrived, chat (text or
+// photos), start, billing (log extra charges after the job), finish, or back out. Finishing needs no approval from the resident. Refreshes every 4 seconds without losing what you are typing.
 // "Manage Manongs" adds test Manongs and sets their services, accredited condos and active flag.
 const $ = (id) => document.getElementById(id);
 const esc = (v) =>
@@ -59,10 +59,11 @@ function askKey() {
 async function api(method, path, body) {
   if (path.startsWith('/mock-aide') && !key)
     throw new Error('Enter the mock aide password: click Refresh.');
+  const raw = body instanceof Blob; // a chat photo
   const r = await fetch('/api' + path, {
     method,
-    headers: { 'Content-Type': 'application/json', 'X-Mock-Aide-Key': key },
-    body: body && JSON.stringify(body),
+    headers: { 'Content-Type': raw ? body.type : 'application/json', 'X-Mock-Aide-Key': key },
+    body: raw ? body : body && JSON.stringify(body),
   });
   const data = r.status === 204 ? {} : await r.json();
   if (r.status === 401) {
@@ -112,19 +113,31 @@ function controls(b, aide) {
   if (ASSIGNED.includes(b.status))
     h += `<div class="row"><input type="number" min="0" max="600" data-key="${b.id}:eta" placeholder="ETA min" aria-label="Minutes away" />
       ${btn('way', 'On the way')}${btn('arrived', 'Arrived')}${btn('start', 'Start job')}${btn('withdraw', 'Cancel job (back out)', 'warn')}</div>`;
-  if (b.status === 'In Progress')
+  // Billing: after the work, log parts and extra work, then finish. The resident doesn't approve them.
+  if (b.status === 'In Progress' || b.status === 'Billing')
     h += `<div class="row"><input type="text" class="grow" maxlength="80" data-key="${b.id}:label" placeholder="Part or material" aria-label="Charge item" />
-      <input type="number" min="1" data-key="${b.id}:amount" placeholder="₱" aria-label="Charge amount in pesos" />${btn('charge', 'Add charge', '')}</div>
-      <div class="row">${btn('done', 'Job done')}</div>`;
+      <input type="number" min="1" data-key="${b.id}:amount" placeholder="₱" aria-label="Charge amount in pesos" />${btn('charge', 'Add charge', '')}</div>`;
+  if (b.status === 'In Progress')
+    h += `<div class="row">${btn('bill', 'Work done: go to billing')}</div>`;
+  if (b.status === 'Billing') h += `<div class="row">${btn('done', 'Finish job')}</div>`;
   if (!DONE.includes(b.status) || b.status === 'Completed')
     h += `<h3>Chat with ${esc(b.resident_name)}</h3>
       <div class="chat">${
         b.messages
           .filter((m) => m.aide_id === aide.id)
-          .map((m) => `<span class="bubble ${m.sender}">${esc(m.body)}</span>`)
+          .map(
+            (m) =>
+              `<span class="bubble ${m.sender}">${
+                m.type === 'IMAGE'
+                  ? m.image_url
+                    ? `<a href="${esc(m.image_url)}" target="_blank" rel="noopener"><img src="${esc(m.image_url)}" alt="Photo" /></a>`
+                    : '<i>Photo (no link: storage not set up)</i>'
+                  : esc(m.body)
+              }</span>`,
+          )
           .join('') || '<span class="muted">No messages yet.</span>'
       }</div>
-      <div class="row"><input type="text" class="grow" maxlength="500" data-key="${b.id}:chat" placeholder="Message" aria-label="Message to resident" />${btn('send', 'Send', '')}</div>`;
+      <div class="row"><input type="text" class="grow" maxlength="500" data-key="${b.id}:chat" placeholder="Message" aria-label="Message to resident" />${btn('send', 'Send', '')}${btn('photo', 'Photo', '')}</div>`;
   return h;
 }
 
@@ -145,10 +158,7 @@ function card(b, aide) {
     : '';
   const charges = b.charges.length
     ? `<h3>Extra charges</h3><ul>${b.charges
-        .map(
-          (c) =>
-            `<li>${esc(c.label)}: ${peso(c.amount)} <span class="muted">(${esc(c.status)})</span></li>`,
-        )
+        .map((c) => `<li>${esc(c.label)}: ${peso(c.amount)}</li>`)
         .join('')}</ul>`
     : '';
   // Who changed the status, from usr_booking_status_history.
@@ -181,7 +191,7 @@ function card(b, aide) {
       <dt>Base price</dt><dd>${peso(b.base_price)}</dd>
       <dt>Their offer</dt><dd>${peso(b.price_offer)}</dd>
       ${b.agreed_price != null ? `<dt>Agreed</dt><dd><b>${peso(b.agreed_price)}</b> with ${esc(b.aide?.full_name)}</dd>` : ''}
-      ${b.total_amount != null ? `<dt>Total</dt><dd>${peso(b.total_amount)} <small class="muted">agreed + approved charges</small></dd>` : ''}
+      ${b.total_amount != null ? `<dt>Total</dt><dd>${peso(b.total_amount)} <small class="muted">agreed + extra charges</small></dd>` : ''}
       ${b.started_at ? `<dt>Started</dt><dd>${esc(at(b.started_at))}</dd>` : ''}
       ${b.completed_at ? `<dt>Finished</dt><dd>${esc(at(b.completed_at))}</dd>` : ''}
       ${b.rating ? `<dt>Review</dt><dd>${'★'.repeat(b.rating)}${b.review ? `<br /><small>${esc(b.review)}</small>` : ''}</dd>` : ''}
@@ -281,6 +291,7 @@ const ACTIONS = {
     `/mock-aide/bookings/${id}/status`,
     { status: 'In Progress', bypass_date: $('bypass').checked },
   ],
+  bill: (id) => ['PATCH', `/mock-aide/bookings/${id}/status`, { status: 'Billing' }],
   done: (id) => ['PATCH', `/mock-aide/bookings/${id}/status`, { status: 'Completed' }],
   withdraw: (id) => ['POST', `/mock-aide/bookings/${id}/withdraw`, {}],
   charge: (id) => [
@@ -296,9 +307,40 @@ const ACTIONS = {
 };
 const CLEAR = { charge: ['label', 'amount'], send: ['chat'], way: ['eta'] };
 
+// Phone photos are bigger than the 2 MB the server takes: send a JPEG of at most 1600 px instead.
+async function shrink(file) {
+  const img = await createImageBitmap(file);
+  const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+  const c = Object.assign(document.createElement('canvas'), {
+    width: Math.round(img.width * k),
+    height: Math.round(img.height * k),
+  });
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return new Promise((done) => c.toBlob(done, 'image/jpeg', 0.85));
+}
+// A file input made on the spot, so the 4-second re-render can't drop the chosen file.
+const pickPhoto = () =>
+  new Promise((done) => {
+    const i = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' });
+    i.onchange = () => done(i.files[0] ?? null);
+    i.click();
+  });
+
 async function act(btnEl) {
   const id = btnEl.closest('article').dataset.id;
   const name = btnEl.dataset.act;
+  if (name === 'photo') {
+    const file = await pickPhoto();
+    if (!file) return;
+    btnEl.disabled = true;
+    try {
+      const aideId = encodeURIComponent($('aide').value);
+      await api('POST', `/mock-aide/bookings/${id}/photos?aide_id=${aideId}`, await shrink(file));
+    } catch (err) {
+      say(err.message.includes('decode') ? 'That file is not a photo.' : err.message);
+    }
+    return load();
+  }
   if (
     name === 'withdraw' &&
     !confirm('Back out of this job? The resident goes back to finding a Manong.')

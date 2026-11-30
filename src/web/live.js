@@ -11,7 +11,9 @@ if (APP5) {
   const TIER_OF = { CHECKUP: 'quick', STANDARD: 'standard', MAJOR: 'major' };
   const TYPE_OF = { quick: 'CHECKUP', standard: 'STANDARD', major: 'MAJOR' };
   const OPEN_ST = ['Requested', 'Pending Confirmation'];
-  const ACTIVE_ST = [...OPEN_ST, 'Accepted', 'Confirmed', 'In Progress'];
+  // Billing: the job is done and the Manong is logging extra charges; then he finishes it himself.
+  const WORKING_ST = ['In Progress', 'Billing'];
+  const ACTIVE_ST = [...OPEN_ST, 'Accepted', 'Confirmed', ...WORKING_ST];
   const BOOKING_SCREENS = ['a-finding', 'a-found', 'a-pending', 'a-declined', 'a-summary'];
   const WATCH_SCREENS = [...BOOKING_SCREENS, 'a-home', 'a-history', 'a-account', 'a-messages', 'a-notifs'];
   const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -39,12 +41,13 @@ if (APP5) {
     toast(e && e.offline ? "Can't reach the server right now. Please try again in a moment." : (e && e.fields && Object.values(e.fields)[0]) || (e && e.message) || 'Something went wrong');
   };
   const isLive5 = (b) => ACTIVE_ST.includes(b.status) || (b.status === 'Completed' && b.aide_id && !b.reviewed_at);
-  const approved5 = () => (st.live ? st.live.charges.filter((c) => c.status === 'approved') : []);
+  // Extra charges need no approval: whatever the Manong logs while billing is on the bill.
+  const charges5 = () => (st.live ? st.live.charges : []);
   const agreed5 = () => {
     const b = st.live && st.live.booking;
     return b ? (b.agreed_price ?? b.price_offer ?? b.base_price ?? 0) : priceA();
   };
-  const total5 = () => agreed5() + approved5().reduce((a, c) => a + c.amount, 0);
+  const total5 = () => agreed5() + charges5().reduce((a, c) => a + c.amount, 0);
   const openOffers5 = () => (st.live ? st.live.offers.filter((o) => o.status === 'open') : []);
   // The prototype's templates drop these strings into HTML unescaped, so no tags may get through.
   const plain = (s) => String(s ?? '').replace(/[<>]/g, '');
@@ -202,8 +205,17 @@ if (APP5) {
     }
   };
 
+  // Phone photos are bigger than the 2 MB the server takes: send a JPEG of at most 1600 px.
+  async function shrink5(file) {
+    const img = await createImageBitmap(file);
+    const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const c = Object.assign(document.createElement('canvas'), { width: Math.round(img.width * k), height: Math.round(img.height * k) });
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return new Promise((done) => c.toBlob(done, 'image/jpeg', 0.85));
+  }
+
   // ---------- the open booking ----------
-  const keyOf5 = (b) => (OPEN_ST.includes(b.status) ? 'finding' : b.status === 'Completed' ? 'done' : b.status === 'In Progress' || b.aide_status ? 'onway' : b.booking_type === 'scheduled' ? 'confirmed' : 'onway');
+  const keyOf5 = (b) => (OPEN_ST.includes(b.status) ? 'finding' : b.status === 'Completed' ? 'done' : WORKING_ST.includes(b.status) || b.aide_status ? 'onway' : b.booking_type === 'scheduled' ? 'confirmed' : 'onway');
   function derive5(d) {
     const b = d.booking;
     if (b.code) codes5[b.id] = b.code;
@@ -221,24 +233,14 @@ if (APP5) {
     if (m) pin5(m, b.category);
     else st.pickManong = null;
     st.eta = b.eta_minutes;
-    st.arrived = b.aide_status === 'arrived' || b.status === 'In Progress';
-    st.chat = d.messages.map((x) => ({ me: x.sender === 'resident', t: x.body }));
+    st.arrived = b.aide_status === 'arrived' || WORKING_ST.includes(b.status);
+    st.chat = d.messages.map((x) => ({ me: x.sender === 'resident', t: x.type === 'IMAGE' ? '📷 Photo' : x.body, img: x.image_url }));
     const sched = b.scheduled_for;
     // The booking's own day and time, so Confirm (after cancelling a request) shows what was booked.
     const time = sched ? new Date(sched).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(/\s/g, ' ') : 'Now';
     if (sched) Object.assign(st, { day: keyOfDate(sched), time });
     st.fb = { status: keyOf5(b), mode: st.when, cat: b.category, tier: st.tierA, m: m || SOMEONE, bid: b.id,
       day: sched ? keyOfDate(sched) : 20, time };
-  }
-  // The approval sheet for an extra charge (U14) opens once per charge, as soon as no other sheet
-  // (chat, say) is in the way. Closing it leaves the "Review extra charge" button on the screen.
-  const askedCharges5 = new Set();
-  function askCharge5() {
-    const c = st.live && st.live.charges.find((x) => x.status === 'pending' && !askedCharges5.has(x.id));
-    if (!c || st.sheet) return;
-    askedCharges5.add(c.id);
-    st.sheet = { type: 'charge5', arg2: c.id };
-    render();
   }
   function transitions5(prev, d) {
     const a = prev && prev.booking, b = d.booking;
@@ -254,6 +256,7 @@ if (APP5) {
     if (b.aide_status !== a.aide_status && b.aide_status === 'arrived') say(`${m.first} has arrived`);
     if (b.status !== a.status) {
       if (b.status === 'In Progress') say(`${m.first} started the job`);
+      if (b.status === 'Billing') say(`${m.first} finished the work and is preparing your bill`);
       if (b.status === 'Completed') say(`${m.first} marked the job done. Review and pay.`, 'a-history');
       if (b.status === 'Declined') say('No Manong could take your request. Nothing was charged.', 'a-history');
     }
@@ -264,8 +267,9 @@ if (APP5) {
     const theirs = (x) => x.messages.filter((y) => y.sender === 'aide');
     if (theirs(d).length > theirs(prev).length && !(st.sheet && st.sheet.type === 'chat')) {
       const last = theirs(d)[theirs(d).length - 1];
-      pushN(`${m.first}: ${last.body}`, 'a-messages');
-      toast(`${m.first}: ${last.body}`);
+      const said = last.type === 'IMAGE' ? 'sent a photo' : last.body;
+      pushN(`${m.first}: ${said}`, 'a-messages');
+      toast(`${m.first}: ${said}`);
     }
   }
   // Polls the open booking. Re-renders only when something changed.
@@ -305,7 +309,6 @@ if (APP5) {
     polling = true;
     try {
       await refresh5();
-      askCharge5();
     } catch {
       /* offline for a moment: the next poll tries again */
     } finally {
@@ -344,7 +347,7 @@ if (APP5) {
   // Tracking: ETA and arrival come from the Manong. Only he can mark the job done.
   AFTER['a-found'] = () => {};
   Object.assign(LIVE, {
-    etaA: () => (st.live && st.live.booking.status === 'In Progress' ? 'Working' : st.arrived ? 'Arrived' : st.eta != null ? `~ ${st.eta} mins` : 'Getting ready'),
+    etaA: () => (st.live && st.live.booking.status === 'Billing' ? 'Billing' : st.live && st.live.booking.status === 'In Progress' ? 'Working' : st.arrived ? 'Arrived' : st.eta != null ? `~ ${st.eta} mins` : 'Getting ready'),
     etaPct: () => (st.arrived ? 100 : st.eta != null ? Math.max(10, 100 - st.eta * 4) : 15) + '%',
     km: () => (st.arrived ? 'At your building' : st.eta != null ? `About ${st.eta} mins away` : 'Preparing to head over'),
     totalA: () => peso(total5()) + '.00',
@@ -352,17 +355,27 @@ if (APP5) {
   const foundLive = S['a-found'];
   S['a-found'] = () => {
     const b = st.live && st.live.booking, ref = ref5(b && b.id);
-    const pend = st.live ? st.live.charges.filter((c) => c.status === 'pending') : [];
     let h = foundLive().replace(/<button class="abtn center" data-act="jobDoneA"[\s\S]*?<\/button>/, '').replace(/MJ-8821/g, ref);
     if (b && b.status === 'In Progress') h = h.replace('Manong is at your door', 'Job in progress').replace('Manong Has Arrived', 'Job In Progress');
-    if (pend.length) h = h.replace('<button class="agrey" data-act="sheet" data-arg="cancelReportA">', `<button class="abtn center" style="margin-bottom:10px" data-act="sheet" data-arg="charge5" data-arg2="${esc(pend[0].id)}">Review extra charge: ${esc(pend[0].label)} ${peso(pend[0].amount)}</button><button class="agrey" data-act="sheet" data-arg="cancelReportA">`);
+    if (b && b.status === 'Billing') {
+      h = h.replace('Manong is at your door', 'Preparing your bill').replace('Manong Has Arrived', 'Work Done');
+      // What he has logged so far; it's final when he finishes the job.
+      const list = charges5().map((c) => `<div><span>${esc(c.label)}</span><span>${peso(c.amount)}</span></div>`).join('');
+      h = h.replace('<button class="agrey" data-act="sheet" data-arg="cancelReportA">', `<div class="greybox kv" style="margin-bottom:10px"><div><span>Agreed price</span><span>${peso(agreed5())}</span></div>${list}<div><span>Total so far</span><span><b>${peso(total5())}</b></span></div></div><button class="agrey" data-act="sheet" data-arg="cancelReportA">`);
+    }
     return h;
   };
   const qrLive = SHEETS.qr;
   SHEETS.qr = (s) => qrLive(s).replace(/MJ-8821/g, ref5(st.bid));
-  // Chat: the server takes up to 500 characters.
+  // Chat: the server takes up to 500 characters, and photos (sent on their own, no caption).
   const chatLive = SHEETS.chat;
-  SHEETS.chat = (s) => chatLive(s).replace('<input name="m"', '<input name="m" maxlength="500"');
+  const bubble5 = (m) => `<div class="bubble ${m.me ? 'me' : 'them'}">${esc(m.t)}</div>`;
+  SHEETS.chat = (s) => {
+    const shown = st.chat.map((m) => (m.img ? `<div class="bubble ${m.me ? 'me' : 'them'}"><a href="${esc(m.img)}" target="_blank" rel="noopener"><img src="${esc(m.img)}" alt="Photo" style="display:block;max-width:200px;max-height:240px;border-radius:10px" /></a></div>` : bubble5(m))).join('');
+    return chatLive(s).replace(st.chat.map(bubble5).join(''), shown)
+      .replace('<input name="m"', '<input name="m" maxlength="500"')
+      .replace('<button type="submit" aria-label="Send">', `<button type="button" data-act="photo5" aria-label="Send a photo">${ic('camera')}</button><button type="submit" aria-label="Send">`);
+  };
   // Past job receipt: what was actually paid, line by line, with that booking's payment method.
   SHEETS.receiptF = () => {
     const i = +st.sheet.arg2 || 0, p = st.past[i];
@@ -380,11 +393,11 @@ if (APP5) {
     return pendingLive().replace(/Request sent Oct 20, 4:12 PM/, b ? `Request sent ${fmtWhen5(b.created_at)}` : 'Request sent').replace(/ confirmed at 4:15 PM/, ' confirmed');
   };
 
-  // Order summary: agreed price and approved extra charges (no tip in the shared schema).
+  // Order summary: agreed price and the extra charges (no tip in the shared schema).
   const sumLive = S['a-summary'];
   S['a-summary'] = () => {
     st.partOk = false;
-    const rows = `<div><span>Agreed price</span><span>${peso(agreed5())}</span></div>${approved5().map((c) => `<div><span>${esc(c.label)}</span><span>${peso(c.amount)}</span></div>`).join('')}`;
+    const rows = `<div><span>Agreed price</span><span>${peso(agreed5())}</span></div>${charges5().map((c) => `<div><span>${esc(c.label)}</span><span>${peso(c.amount)}</span></div>`).join('')}`;
     st.tip = 0;
     return sumLive().replace(/<div><span>Duration<\/span><span>35 mins<\/span><\/div>/, rows).replace(/#MJ-8821/g, '#' + ref5(st.bid))
       .replace(/<section class="card">\s*<div style="display:flex;gap:8px;align-items:center"><span style="color:#7a5a00">[\s\S]*?<\/section>/, '');
@@ -438,18 +451,11 @@ if (APP5) {
   <div class="stack" style="margin-top:14px"><button class="btn primary" data-act="saveUnit5" ${st.busy ? 'disabled' : ''}>Save unit</button><button class="btn secondary" data-act="closeSheet">Cancel</button></div>`;
   SHEETS.profile5 = () => `<h3>Edit profile</h3><div id="profileForm">${field5('p5n', 'Full name', 'Juan Dela Cruz', 100)}${field5('p5e', 'Email', 'name@email.com', 254)}${field5('p5m', 'Mobile number', '0917 123 4567', 20)}</div>
   <div class="stack" style="margin-top:14px"><button class="btn primary" data-act="saveProfile5" ${st.busy ? 'disabled' : ''}>Save</button><button class="btn secondary" data-act="closeSheet">Cancel</button></div>`;
-  SHEETS.charge5 = (s) => {
-    const c = st.live && st.live.charges.find((x) => x.id === s.arg2 && x.status === 'pending');
-    if (!c) return '<h3>Nothing to approve</h3><button class="btn primary" data-act="closeSheet">Close</button>';
-    return `<h3>${esc(aideF().first)} needs a part</h3><p class="sub">Approve it before it's added to your bill. Nothing changes unless you say yes.</p>
-  <div class="greybox kv" style="margin-bottom:16px"><div><span>${esc(c.label)}</span><span>${peso(c.amount)}</span></div><div><span>Total with this part</span><span>${peso(total5() + c.amount)}</span></div></div>
-  <div class="stack"><button class="btn primary" data-act="charge5" data-arg="${esc(c.id)}" data-arg2="1">Approve ${peso(c.amount)}</button><button class="btn secondary" data-act="charge5" data-arg="${esc(c.id)}" data-arg2="0">Decline</button></div>`;
-  };
 
   // ---------- actions ----------
   const ACT_LIVE = { confirmCancelA: ACT.confirmCancelA, cancelF: ACT.cancelF, find5: ACT.find5, startA: ACT.startA };
   const notCancellable5 = () => {
-    if (!(st.live && st.live.booking.status === 'In Progress')) return false;
+    if (!(st.live && WORKING_ST.includes(st.live.booking.status))) return false;
     st.sheet = null;
     render();
     toast("The job has started, so it can't be cancelled here. Talk to your Manong.");
@@ -544,14 +550,24 @@ if (APP5) {
     leaveFindF() {
       go('a-home', { reset: true, replace: true });
     },
-    charge5(id, el) {
-      const ok = el.dataset.arg2 === '1';
-      st.sheet = null;
-      render();
-      api5('PATCH', `/bookings/${st.bid}/charges/${id}`, { approved: ok }).then(() => {
-        toast(ok ? 'Approved and added to your bill' : 'Declined. Manong finishes without it.');
-        return refresh5();
-      }).catch(err5);
+    // A photo in chat: shrunk to a JPEG under the server's 2 MB, then sent as its own message.
+    photo5() {
+      if (!(st.bid && st.live && st.live.aide)) return toast('Chat opens once you accept an offer');
+      const i = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' });
+      i.onchange = async () => {
+        const file = i.files[0];
+        if (!file) return;
+        toast('Sending photo…');
+        try {
+          await api5('POST', `/bookings/${st.bid}/photos`, await shrink5(file));
+          await refresh5();
+          rerender5();
+        } catch (e) {
+          if (e instanceof Error) return toast("That file isn't a photo we can send");
+          err5(e);
+        }
+      };
+      i.click();
     },
     submitA() {
       const b = st.live && st.live.booking;
@@ -565,7 +581,7 @@ if (APP5) {
     },
     receipt() {
       const b = st.live && st.live.booking, m = aideF();
-      const lines = ['MANG JUAN E-RECEIPT', `Booking #${ref5(b && b.id)}`, `${tA().name}: ${peso(agreed5())}`, ...approved5().map((c) => `${c.label}: ${peso(c.amount)}`), `Total: ${peso(total5())}`, `Paid via ${st.pay === 'gcash' ? 'GCash' : 'Cash'}`, `Manong: ${m.name}`];
+      const lines = ['MANG JUAN E-RECEIPT', `Booking #${ref5(b && b.id)}`, `${tA().name}: ${peso(agreed5())}`, ...charges5().map((c) => `${c.label}: ${peso(c.amount)}`), `Total: ${peso(total5())}`, `Paid via ${st.pay === 'gcash' ? 'GCash' : 'Cash'}`, `Manong: ${m.name}`];
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/plain' }));
       a.download = `mang-juan-receipt-${ref5(b && b.id)}.txt`;

@@ -22,7 +22,14 @@ const request1 = {
   payment_method: 'gcash',
 };
 
-let store, app, token, id, hal, arthur;
+let store, app, token, id, hal, arthur, uploads;
+// Stands in for Supabase Storage (src/server/storage.js).
+const storage = {
+  origin: 'https://test.supabase.co',
+  upload: async (path, bytes, type) => uploads.push({ path, type }),
+  link: async (path) => `https://test.supabase.co/signed/${path}`,
+};
+const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64)]);
 const as = () => ({ Authorization: `Bearer ${token}` });
 const aide = (path, body, method = 'post') =>
   request(app)
@@ -33,8 +40,10 @@ const detail = async () => (await request(app).get(`/api/bookings/${id}`).set(as
 
 beforeEach(async () => {
   store = memoryStore();
+  uploads = [];
   app = createApp({
     store,
+    storage,
     secret: () => SECRET,
     authLimit: 1000,
     mockAide: true,
@@ -129,7 +138,7 @@ describe('after a Manong is booked', () => {
     const { offer } = (await aide('/offers', { aide_id: hal })).body;
     await request(app).post(`/api/bookings/${id}/offers/${offer.id}/accept`).set(as());
   });
-  it('runs on the way, arrived, chat, charges, done and the rating', async () => {
+  it('runs on the way, arrived, chat, billing, done and the rating', async () => {
     expect(
       (await aide('/progress', { aide_id: arthur, aide_status: 'arrived' }, 'patch')).status,
     ).toBe(409);
@@ -151,14 +160,28 @@ describe('after a Manong is booked', () => {
     expect(
       (await aide('/status', { aide_id: hal, status: S.IN_PROGRESS }, 'patch')).body.booking.status,
     ).toBe(S.IN_PROGRESS);
+    // Can't finish without billing first.
+    expect((await aide('/status', { aide_id: hal, status: S.COMPLETED }, 'patch')).status).toBe(
+      409,
+    );
+    expect(
+      (await aide('/status', { aide_id: hal, status: S.BILLING }, 'patch')).body.booking.status,
+    ).toBe(S.BILLING);
     const part = (await aide('/charges', { aide_id: hal, label: 'P-trap', amount: 180 })).body
       .charge;
-    const tape = (await aide('/charges', { aide_id: hal, label: 'Tape', amount: 35 })).body.charge;
-    const decide = (c, approved) =>
-      request(app).patch(`/api/bookings/${id}/charges/${c.id}`).set(as()).send({ approved });
-    expect((await decide(part, true)).body.charge.status).toBe('approved');
-    await decide(tape, false);
-    expect((await decide(tape, true)).status).toBe(404);
+    expect(part).toEqual(expect.objectContaining({ label: 'P-trap', amount: 180 }));
+    expect(part).not.toHaveProperty('status');
+    expect(part).not.toHaveProperty('aide_id');
+    await aide('/charges', { aide_id: hal, label: 'Tape', amount: 35 });
+    // The resident no longer approves charges.
+    expect(
+      (
+        await request(app)
+          .patch(`/api/bookings/${id}/charges/${part.id}`)
+          .set(as())
+          .send({ approved: true })
+      ).status,
+    ).toBe(404);
 
     // Can't rate before the Manong marks the job done.
     const review = { rating: 5, praise: ['On time'], payment_method: 'cash' };
@@ -171,17 +194,48 @@ describe('after a Manong is booked', () => {
 
     let d = await detail();
     expect(d.messages.map((m) => m.sender)).toEqual(['resident', 'aide']);
-    expect(d.total).toBe(500 + 180);
+    expect(d.total).toBe(500 + 180 + 35);
     const done = await request(app).post(`/api/bookings/${id}/review`).set(as()).send(review);
     expect(done.body.booking).toMatchObject({ rating: 5, payment_method: 'cash' });
     expect(done.body.booking.reviewed_at).toBeTruthy();
     d = await detail();
-    expect(d.total).toBe(500 + 180);
+    expect(d.total).toBe(500 + 180 + 35);
     expect(
       (await request(app).post(`/api/bookings/${id}/review`).set(as()).send(review)).status,
     ).toBe(409);
     const list = (await request(app).get('/api/bookings').set(as())).body.bookings;
-    expect(list[0]).toMatchObject({ charges_total: 180, aide: { full_name: 'Hal Jordan' } });
+    expect(list[0]).toMatchObject({ charges_total: 215, aide: { full_name: 'Hal Jordan' } });
+  });
+  it('sends photos in chat, checked by their bytes, with signed links', async () => {
+    const photo = (bytes, type = 'image/jpeg') =>
+      request(app)
+        .post(`/api/bookings/${id}/photos`)
+        .set(as())
+        .set('Content-Type', type)
+        .send(bytes);
+    const sent = await photo(JPEG);
+    expect(sent.status).toBe(201);
+    expect(sent.body.message).toMatchObject({ sender: 'resident', type: 'IMAGE', body: null });
+    expect(sent.body.message.image_url).toBe(`https://test.supabase.co/signed/${uploads[0].path}`);
+    expect(uploads[0]).toMatchObject({
+      path: expect.stringMatching(new RegExp(`^${id}/.+[.]jpg$`)),
+      type: 'image/jpeg',
+    });
+    // Named a JPEG but isn't one.
+    expect((await photo(Buffer.from('<svg onload=alert(1)>'.padEnd(40)))).status).toBe(400);
+    expect((await photo(Buffer.concat([JPEG, Buffer.alloc(2.1 * 1024 * 1024)]))).status).toBe(413);
+    const fromAide = await request(app)
+      .post(`/api/mock-aide/bookings/${id}/photos?aide_id=${hal}`)
+      .set({ 'X-Mock-Aide-Key': KEY, 'Content-Type': 'image/jpeg' })
+      .send(JPEG);
+    expect(fromAide.body.message).toMatchObject({ sender: 'aide', type: 'IMAGE' });
+    const wrong = await request(app)
+      .post(`/api/mock-aide/bookings/${id}/photos?aide_id=${arthur}`)
+      .set({ 'X-Mock-Aide-Key': KEY, 'Content-Type': 'image/jpeg' })
+      .send(JPEG);
+    expect(wrong.status).toBe(409);
+    expect((await detail()).messages.map((m) => m.image_url).filter(Boolean)).toHaveLength(2);
+    expect(uploads).toHaveLength(2);
   });
   it('lets the Manong back out before starting, reopening the request', async () => {
     const { offer } = (await aide('/offers', { aide_id: arthur })).body ?? {};

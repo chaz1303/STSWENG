@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import {
@@ -15,6 +15,7 @@ import {
   billTotal,
   checkOffer,
   EARLY_START_MINUTES,
+  imageType,
   tooEarlyToStart,
   validateCancelReason,
   validateCharge,
@@ -27,6 +28,7 @@ import {
 import { MAX_UNITS, validateUnit } from '../services/units.js';
 import { BOOKING_STATES, canTransition } from '../utils/contract.js';
 import { getDb } from './db.js';
+import { supabaseStorage } from './storage.js';
 import { pgStore } from './store.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -93,6 +95,8 @@ export function createApp({
   // residents' data lives. Its API needs mockAideKey in the X-Mock-Aide-Key header.
   mockAide = process.env.MOCK_AIDE === '1',
   mockAideKey = process.env.MOCK_AIDE_KEY,
+  // Chat photos (migration 009). null turns the photo routes off.
+  storage = supabaseStorage(),
 } = {}) {
   const app = express();
   app.set('trust proxy', 1); // one proxy in front on the host, so req.ip is the client's address
@@ -103,7 +107,7 @@ export function createApp({
     res.set({
       'Content-Security-Policy':
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
-        "font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; " +
+        `font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:${storage ? ` ${storage.origin}` : ''}; ` +
         "connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com; " +
         "manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
       'Strict-Transport-Security': 'max-age=31536000',
@@ -322,6 +326,38 @@ export function createApp({
   });
 
   // After the request: offers, chat, extra charges and the rating. Every :id must be the caller's.
+  // A photo message carries image_url, a signed link to it that expires (see storage.js).
+  const withLinks = (messages) =>
+    Promise.all(
+      messages.map(async (m) =>
+        m.attachment_url
+          ? { ...m, image_url: storage && (await storage.link(m.attachment_url)) }
+          : m,
+      ),
+    );
+  // The photo is the raw request body (image/jpeg, image/png or image/webp, 2 MB at most), checked by
+  // its bytes. Returns the message, or null once it has answered with an error.
+  const photoParser = express.raw({ type: 'image/*', limit: '2mb' });
+  const sendPhoto = async (req, res, booking, aide_id, sender) => {
+    if (!storage) {
+      fail(res, 503, 'NO_STORAGE', 'Photos are not set up on this server yet.');
+      return null;
+    }
+    const kind = imageType(req.body);
+    if (!kind) {
+      badFields(res, { image: 'Send a JPEG, PNG or WebP photo of up to 2 MB.' });
+      return null;
+    }
+    const path = `${booking.id}/${randomUUID()}.${kind.ext}`;
+    await storage.upload(path, req.body, kind.type);
+    const message = await store.addMessage({
+      booking_id: booking.id,
+      aide_id,
+      sender,
+      attachment_url: path,
+    });
+    return (await withLinks([message]))[0];
+  };
   const bookingNotFound = (res) => fail(res, 404, 'NOT_FOUND', 'Booking not found.');
   const validIds = (req, res) => {
     const ok = Object.values(req.params).every((v) => UUID.test(v));
@@ -333,7 +369,11 @@ export function createApp({
     if (!validIds(req, res)) return;
     const d = await store.bookingDetail(req.residentId, req.params.id);
     if (!d) return bookingNotFound(res);
-    res.json({ ...d, total: billTotal(d.booking, d.charges) });
+    res.json({
+      ...d,
+      messages: await withLinks(d.messages),
+      total: billTotal(d.booking, d.charges),
+    });
   });
   app.post('/api/bookings/:id/offers/:offerId/accept', requireResident, async (req, res) => {
     if (!validIds(req, res)) return;
@@ -363,15 +403,13 @@ export function createApp({
     });
     res.status(201).json({ message });
   });
-  // U14: approve or decline a part the Manong added.
-  app.patch('/api/bookings/:id/charges/:chargeId', requireResident, async (req, res) => {
+  app.post('/api/bookings/:id/photos', requireResident, photoParser, async (req, res) => {
     if (!validIds(req, res)) return;
-    if (typeof req.body?.approved !== 'boolean')
-      return badFields(res, { approved: 'Use true or false.' });
-    const { id, chargeId } = req.params;
-    const charge = await store.decideCharge(req.residentId, id, chargeId, req.body.approved);
-    if (!charge) return fail(res, 404, 'NOT_FOUND', 'No pending charge with that id.');
-    res.json({ charge });
+    const booking = await store.findBooking(req.residentId, req.params.id);
+    if (!booking) return bookingNotFound(res);
+    if (!booking.aide_id) return fail(res, 409, 'NO_MANONG', 'Chat opens once a Manong is booked.');
+    const message = await sendPhoto(req, res, booking, booking.aide_id, 'resident');
+    if (message) res.status(201).json({ message });
   });
   // U16, U17: rate, tip and close a completed job.
   app.post('/api/bookings/:id/review', requireResident, async (req, res) => {
@@ -403,7 +441,8 @@ export function createApp({
       next();
     });
     const aideOf = async (req, res) => {
-      const id = req.body?.aide_id;
+      // In the JSON body, or ?aide_id= when the body is a photo.
+      const id = Buffer.isBuffer(req.body) ? req.query.aide_id : req.body?.aide_id;
       const aide = typeof id === 'string' && UUID.test(id) ? await store.findAide(id) : null;
       if (!aide) badFields(res, { aide_id: 'Choose which Manong you are.' });
       return aide;
@@ -438,7 +477,9 @@ export function createApp({
       res.json({ aide });
     });
     app.get('/api/mock-aide/bookings', async (req, res) => {
-      res.json({ bookings: await store.aideListBookings() });
+      const bookings = await store.aideListBookings();
+      for (const b of bookings) b.messages = await withLinks(b.messages);
+      res.json({ bookings });
     });
     // Clean sweep so the free database doesn't fill up with test bookings. Irreversible, so the body
     // must say { confirm: 'DELETE' }.
@@ -467,13 +508,14 @@ export function createApp({
         );
       res.status(201).json({ offer });
     });
-    // Start, finish (the Manong confirms the job is done), or decline a request nobody can take.
+    // Start, bill (log extra charges after the job), finish, or decline a request nobody can take.
+    // Finishing needs no approval from the resident.
     app.patch('/api/mock-aide/bookings/:id/status', async (req, res) => {
       const to = req.body?.status;
       const booking = await aideBooking(req, res);
       if (!booking) return;
       if (
-        ![S.IN_PROGRESS, S.COMPLETED, S.DECLINED].includes(to) ||
+        ![S.IN_PROGRESS, S.BILLING, S.COMPLETED, S.DECLINED].includes(to) ||
         !canTransition(booking.booking_type, booking.status, to)
       )
         return fail(
@@ -533,6 +575,15 @@ export function createApp({
       if (!charge) return notYours(res);
       res.status(201).json({ charge });
     });
+    app.post('/api/mock-aide/bookings/:id/photos', photoParser, async (req, res) => {
+      const aide = await aideOf(req, res);
+      if (!aide) return;
+      const booking = await aideBooking(req, res);
+      if (!booking) return;
+      if (booking.aide_id !== aide.id) return notYours(res);
+      const message = await sendPhoto(req, res, booking, aide.id, 'aide');
+      if (message) res.status(201).json({ message });
+    });
     app.post('/api/mock-aide/bookings/:id/messages', async (req, res) => {
       const { value, fields } = validateMessage(req.body);
       if (fields) return badFields(res, fields);
@@ -567,6 +618,8 @@ export function createApp({
   // Express 5 sends rejected async handlers here.
   app.use((err, req, res, next) => {
     if (res.headersSent) return next(err);
+    if (err.type === 'entity.too.large' && req.is('image/*'))
+      return fail(res, 413, 'TOO_LARGE', 'Photos can be up to 2 MB.');
     if (err.type === 'entity.parse.failed' || err.type === 'entity.too.large')
       return fail(res, 400, 'VALIDATION_ERROR', 'The request body is not valid JSON.');
     console.error(`${req.method} ${req.path}:`, err.message);

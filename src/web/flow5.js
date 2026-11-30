@@ -536,7 +536,8 @@ const saveToken5 = (t) => {
 async function api5(method, path, body) {
   let r;
   try {
-    r = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json', ...(token5() && { Authorization: 'Bearer ' + token5() }) }, body: body && JSON.stringify(body) });
+    const raw = body instanceof Blob; // a chat photo goes as its own bytes
+    r = await fetch('/api' + path, { method, headers: { 'Content-Type': raw ? body.type : 'application/json', ...(token5() && { Authorization: 'Bearer ' + token5() }) }, body: raw ? body : body && JSON.stringify(body) });
   } catch {
     throw { offline: true };
   }
