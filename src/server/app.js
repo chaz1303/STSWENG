@@ -294,6 +294,11 @@ export function createApp({
     if (fields) return badFields(res, fields);
     const price = await store.findPrice(value.category, value.service_type);
     if (!price) return badFields(res, { category: 'This service is not available.' });
+    // The resident's price is the minimum payment, so it can't go below the base charge (U06).
+    if (value.price_offer !== null && value.price_offer < price.base_price)
+      return badFields(res, {
+        price_offer: `Your price can't be below the ₱${price.base_price.toLocaleString('en-PH')} base price.`,
+      });
     if (!(await store.findUnit(req.residentId, value.unit_id)))
       return badFields(res, { unit_id: 'Choose one of your saved units.' });
     const booking = await store.createBooking(req.residentId, {

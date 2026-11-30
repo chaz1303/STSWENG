@@ -181,6 +181,8 @@ if (APP5) {
     st.srv = list;
     st.past = list.filter((b) => b.status === 'Completed' && b.aide && b.reviewed_at).map((b) => ({
       id: ref5(b.id), cat: CATS[b.category] ? b.category : 'repairs', tier: TIER_OF[b.service_type],
+      // This booking's own category's tier name: TIERS_A holds whichever category was opened last.
+      tierName: b.category !== 'plumbing' && CAT3[b.category] ? cap5(CAT3[b.category].tiers[TIER_OF[b.service_type][0]].name) : TIERS_PLUMB5[TIER_OF[b.service_type]].name,
       title: `${CATS[b.category] ? CATS[b.category].name : b.category} on ${MON[new Date(b.created_at).getMonth()]} ${new Date(b.created_at).getDate()}`,
       manong: manong5(b.aide), total: (b.agreed_price ?? b.price_offer ?? b.base_price ?? 0) + (b.charges_total || 0),
       agreed: b.agreed_price ?? b.price_offer ?? b.base_price ?? 0, extras: b.charges_total || 0, pay: b.payment_method,
@@ -272,6 +274,12 @@ if (APP5) {
       toast(`${m.first}: ${said}`);
     }
   }
+  // Forgets the open booking. derive5 put the agreed price into the tier, so put the base prices back
+  // (Confirm after a cancel showed the agreed price as the base).
+  function drop5(more) {
+    Object.assign(st, { bid: null, live: null, fb: null, pickManong: null }, more);
+    setCat5(st.cat);
+  }
   // Polls the open booking. Re-renders only when something changed.
   async function refresh5() {
     const id = st.bid;
@@ -282,7 +290,7 @@ if (APP5) {
     } catch (e) {
       if (e.code !== 'NOT_FOUND') throw e;
       // Deleted (the mock aide's clean sweep): forget it and go home.
-      Object.assign(st, { bid: null, live: null, fb: null, pickManong: null });
+      drop5();
       if (BOOKING_SCREENS.includes(st.screen)) go('a-home', { reset: true, replace: true });
       return sync5();
     }
@@ -292,7 +300,7 @@ if (APP5) {
     st.live = d;
     transitions5(prev, d);
     if (!isLive5(d.booking)) {
-      Object.assign(st, { bid: null, live: null, fb: null, pickManong: null });
+      drop5();
       if (BOOKING_SCREENS.includes(st.screen)) go('a-home', { reset: true, replace: true });
       return sync5();
     }
@@ -381,7 +389,7 @@ if (APP5) {
     const i = +st.sheet.arg2 || 0, p = st.past[i];
     if (!p) return '<h3>Receipt not found</h3><button class="btn secondary" data-act="closeSheet">Close</button>';
     const row = (k, v) => `<div><span>${k}</span><span>${v}</span></div>`;
-    return `<h3>${esc(CATS[p.cat].name)}, ${esc(TIERS_A[p.tier].name.toLowerCase())}</h3><p class="sub">${p.id} • ${esc(p.title.replace(/^.* on /, ''))} • ${esc(p.manong.name)}</p>
+    return `<h3>${esc(CATS[p.cat].name)}, ${esc(p.tierName.toLowerCase())}</h3><p class="sub">${p.id} • ${esc(p.title.replace(/^.* on /, ''))} • ${esc(p.manong.name)}</p>
   <div class="greybox kv" style="margin-bottom:16px">${row('Agreed price', peso(p.agreed))}${p.extras ? row('Extra charges', peso(p.extras)) : ''}${row('Paid', `<b>${peso(p.total)}</b>`)}${row('Payment', p.pay === 'gcash' ? 'GCash' : 'Cash')}</div>
   <div class="stack"><button class="btn primary" data-act="rebookF" data-arg="${i}">Book ${esc(p.manong.first)} again</button><button class="btn secondary" data-act="closeSheet">Close</button></div>`;
   };
@@ -479,7 +487,7 @@ if (APP5) {
   };
   unbook5 = () => {
     const id = st.bid, reason = st.cxReason5 || null;
-    Object.assign(st, { bid: null, live: null, fb: null, pickManong: null, cxReason5: null });
+    drop5({ cxReason5: null });
     if (id) api5('PATCH', `/bookings/${id}/cancel`, { reason }).catch(err5).finally(sync5);
   };
   Object.assign(ACT, {
@@ -574,7 +582,7 @@ if (APP5) {
       if (!b) return go('a-home', { reset: true, replace: true });
       api5('POST', `/bookings/${b.id}/review`, { rating: st.stars, praise: st.praise.slice(0, 6), review: st.review, payment_method: st.pay }).then(() => {
         st.paid5 = total5();
-        Object.assign(st, { bid: null, live: null, fb: null, review: '' });
+        drop5({ review: '' });
         go('a-thanks', { replace: true });
         sync5();
       }).catch(err5);
