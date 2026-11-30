@@ -8,21 +8,14 @@ import {
   validateMessage,
   validateOffer,
   validateProgress,
-  validateRaise,
   validateReview,
 } from '../../src/services/offers.js';
 
-describe('offer rules', () => {
-  it('takes no price as accepting, and rejects bad prices', () => {
-    expect(validateOffer({ aide_id: 'a' }).value).toEqual({ aide_id: 'a', price: null });
-    expect(validateOffer({ aide_id: 'a', price: 12.5 }).fields).toHaveProperty('price');
+describe('queue rules', () => {
+  it('accepts with no price of its own: no counter offers', () => {
+    expect(validateOffer({ aide_id: 'a' }).value).toEqual({ aide_id: 'a' });
+    expect(validateOffer({ aide_id: 'a', price: 600 }).fields).toHaveProperty('price');
     expect(validateOffer({}).fields).toHaveProperty('aide_id');
-  });
-  it('raises only upward', () => {
-    expect(validateRaise({ price_offer: 600 }, 500).value).toEqual({ price_offer: 600 });
-    expect(validateRaise({ price_offer: 500 }, 500).fields).toBeDefined();
-    expect(validateRaise({ price_offer: '600' }, null).fields).toBeDefined();
-    expect(validateRaise({ price_offer: 1 }, null).value).toEqual({ price_offer: 1 });
   });
 });
 
@@ -51,27 +44,19 @@ describe('job rules', () => {
       'eta_minutes',
     );
   });
-  it('checks the rating, compliments, tip and payment method', () => {
-    expect(validateReview({ rating: 4 }).value).toEqual({
+  it('checks the rating, compliments and payment method (no tip)', () => {
+    expect(validateReview({ rating: 4, tip: 50 }).value).toEqual({
       rating: 4,
       praise: [],
       review: '',
-      tip: 0,
       payment_method: null,
     });
-    const bad = validateReview({
-      rating: 6,
-      praise: [''],
-      review: 5,
-      tip: -1,
-      payment_method: 'card',
-    });
+    const bad = validateReview({ rating: 6, praise: [''], review: 5, payment_method: 'card' });
     expect(Object.keys(bad.fields).sort()).toEqual([
       'payment_method',
       'praise',
       'rating',
       'review',
-      'tip',
     ]);
   });
 });
@@ -85,13 +70,10 @@ describe('offer, start and cancel rules', () => {
     price_offer: 500,
     base_price: 450,
   };
-  it('checks the Manong services and the minimum price', () => {
-    expect(checkOffer(hal, b, 500)).toBeNull();
-    expect(checkOffer(hal, b, 600)).toBeNull();
-    expect(checkOffer(hal, b, 499).field).toMatch(/₱500/);
-    expect(checkOffer(hal, { ...b, price_offer: null }, 449).field).toMatch(/₱450/);
-    expect(checkOffer(hal, { ...b, category: 'locks' }, 500).code).toBe('NOT_YOUR_SERVICE');
-    expect(checkOffer(hal, { ...b, condo_id: 'other' }, 500)).toEqual({
+  it("checks the Manong's services and accredited condos", () => {
+    expect(checkOffer(hal, b)).toBeNull();
+    expect(checkOffer(hal, { ...b, category: 'locks' }).code).toBe('NOT_YOUR_SERVICE');
+    expect(checkOffer(hal, { ...b, condo_id: 'other' })).toEqual({
       code: 'NOT_ACCREDITED',
       message: "You aren't accredited at Avida.",
     });
@@ -116,13 +98,13 @@ describe('offer, start and cancel rules', () => {
 });
 
 describe('billTotal (U15)', () => {
-  it('adds approved charges and the tip to the agreed price', () => {
+  it('adds approved charges to the agreed price', () => {
     const charges = [
       { amount: 180, status: 'approved' },
       { amount: 35, status: 'declined' },
       { amount: 90, status: 'pending' },
     ];
-    expect(billTotal({ agreed_price: 500, price_offer: 450, tip: 50 }, charges)).toBe(730);
+    expect(billTotal({ agreed_price: 500, price_offer: 450 }, charges)).toBe(680);
     expect(billTotal({ price_offer: 450 })).toBe(450);
     expect(billTotal({ base_price: 250 })).toBe(250);
     expect(billTotal({})).toBe(0);

@@ -51,28 +51,31 @@ beforeEach(async () => {
   [hal, arthur] = store.aides.map((a) => a.id);
 });
 
-describe('offers (one round per Manong)', () => {
-  it('lets each Manong take the price or counter once, and the resident pick one', async () => {
+describe('Manong queue (marn, 2026-11-30)', () => {
+  it("queues Manongs at the resident's price in the order they accept; the resident picks one", async () => {
     const take = await aide('/offers', { aide_id: hal });
     expect(take.body.offer).toMatchObject({ price: 500, kind: 'accept', status: 'open' });
-    const counter = await aide('/offers', { aide_id: arthur, price: 525 });
-    expect(counter.body.offer).toMatchObject({ price: 525, kind: 'counter' });
-    expect((await aide('/offers', { aide_id: arthur, price: 600 })).body.error.code).toBe(
-      'CANNOT_OFFER',
-    );
+    const second = await aide('/offers', { aide_id: arthur });
+    expect(second.body.offer).toMatchObject({ price: 500, kind: 'accept' });
+    // No counter offers, and one place per Manong.
+    expect(
+      (await aide('/offers', { aide_id: arthur, price: 600 })).body.error.fields,
+    ).toHaveProperty('price');
+    expect((await aide('/offers', { aide_id: arthur })).body.error.code).toBe('CANNOT_OFFER');
 
     const d = await detail();
-    expect(d.offers.map((o) => [o.aide.full_name, o.price, o.kind])).toEqual([
-      ['Hal Jordan', 500, 'accept'],
-      ['Arthur Curry', 525, 'counter'],
+    expect(d.offers.map((o) => [o.aide.full_name, o.price])).toEqual([
+      ['Hal Jordan', 500],
+      ['Arthur Curry', 500],
     ]);
+    // The resident picks the second in line.
     const res = await request(app)
-      .post(`/api/bookings/${id}/offers/${counter.body.offer.id}/accept`)
+      .post(`/api/bookings/${id}/offers/${second.body.offer.id}/accept`)
       .set(as());
     expect(res.body.booking).toMatchObject({
       status: S.ACCEPTED,
       aide_id: arthur,
-      agreed_price: 525,
+      agreed_price: 500,
     });
     expect(store.offers.map((o) => o.status)).toEqual(['expired', 'accepted']);
     // Closed to new offers and to a second accept.
@@ -82,17 +85,18 @@ describe('offers (one round per Manong)', () => {
       .set(as());
     expect(again.body.error.code).toBe('OFFER_CLOSED');
   });
-  it('declines an offer and raises the request price, only upward and only while open', async () => {
-    const { offer } = (await aide('/offers', { aide_id: hal, price: 700 })).body;
+  it('lets the resident remove a Manong from the queue; the price is fixed', async () => {
+    const { offer } = (await aide('/offers', { aide_id: hal })).body;
     expect(
       (await request(app).post(`/api/bookings/${id}/offers/${offer.id}/decline`).set(as())).status,
     ).toBe(204);
-    const raise = (price_offer) =>
-      request(app).patch(`/api/bookings/${id}/offer`).set(as()).send({ price_offer });
-    expect((await raise(450)).body.error.fields).toHaveProperty('price_offer');
-    expect((await raise(560)).body.booking.price_offer).toBe(560);
-    // Arthur now takes the new price.
-    expect((await aide('/offers', { aide_id: arthur })).body.offer.price).toBe(560);
+    expect((await detail()).offers[0].status).toBe('declined');
+    // No raising the offer any more.
+    const raise = await request(app)
+      .patch(`/api/bookings/${id}/offer`)
+      .set(as())
+      .send({ price_offer: 600 });
+    expect(raise.status).toBe(404);
   });
   it("keeps one resident out of another's booking", async () => {
     const other = (
@@ -157,7 +161,7 @@ describe('after a Manong is booked', () => {
     expect((await decide(tape, true)).status).toBe(404);
 
     // Can't rate before the Manong marks the job done.
-    const review = { rating: 5, praise: ['On time'], tip: 50, payment_method: 'cash' };
+    const review = { rating: 5, praise: ['On time'], payment_method: 'cash' };
     expect(
       (await request(app).post(`/api/bookings/${id}/review`).set(as()).send(review)).status,
     ).toBe(409);
@@ -169,10 +173,10 @@ describe('after a Manong is booked', () => {
     expect(d.messages.map((m) => m.sender)).toEqual(['resident', 'aide']);
     expect(d.total).toBe(500 + 180);
     const done = await request(app).post(`/api/bookings/${id}/review`).set(as()).send(review);
-    expect(done.body.booking).toMatchObject({ rating: 5, tip: 50, payment_method: 'cash' });
+    expect(done.body.booking).toMatchObject({ rating: 5, payment_method: 'cash' });
     expect(done.body.booking.reviewed_at).toBeTruthy();
     d = await detail();
-    expect(d.total).toBe(500 + 180 + 50);
+    expect(d.total).toBe(500 + 180);
     expect(
       (await request(app).post(`/api/bookings/${id}/review`).set(as()).send(review)).status,
     ).toBe(409);
@@ -189,7 +193,7 @@ describe('after a Manong is booked', () => {
       agreed_price: null,
     });
     expect(store.offers[0].status).toBe('withdrawn');
-    expect((await aide('/offers', { aide_id: arthur, price: 520 })).status).toBe(201);
+    expect((await aide('/offers', { aide_id: arthur })).status).toBe(201);
     expect((await aide('/withdraw', { aide_id: hal })).status).toBe(409);
   });
   it('validates aide input', async () => {
@@ -210,9 +214,7 @@ describe('after a Manong is booked', () => {
 });
 
 describe('offer rules, start date and cancel reason (marn, 2026-11-14)', () => {
-  it('lets a Manong offer only on his services, never below the resident', async () => {
-    const below = await aide('/offers', { aide_id: hal, price: 480 });
-    expect(below.body.error.fields.price).toMatch(/at least ₱500/);
+  it('lets a Manong accept only his own services', async () => {
     const cleaning = (
       await request(app)
         .post('/api/bookings')

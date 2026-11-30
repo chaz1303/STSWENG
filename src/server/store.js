@@ -1,4 +1,5 @@
-// SQL for residents, saved addresses, the service catalogue, Manongs and bookings (db/schema.sql).
+// SQL for residents, saved addresses, the service catalogue, Manongs and bookings (db/schema.sql,
+// main's schema mirrored on 2026-11-30).
 // Every query is parameterised. The app talks to this object only, so tests can swap in an in-memory
 // store with the same methods (tests/helpers/memoryStore.js).
 //
@@ -8,7 +9,8 @@
 //  - a "unit" is a usr_resident_addresses row; building, street and city come from its condo
 //  - the database statuses On the way / Arrived show as Accepted (on-demand) or Confirmed (scheduled)
 //    plus aide_status, which is what contract.js and both apps still expect
-//  - rating, review and tip come from usr_booking_reviews
+//  - rating and review come from usr_booking_reviews (main has no tip)
+//  - a booking's code (BK-1001-20261130) comes from main's trigger
 import { BOOKING_STATES, BOOKING_TYPES } from '../utils/contract.js';
 
 const S = BOOKING_STATES;
@@ -39,21 +41,23 @@ const BOOKING = `b.booking_id AS id, lower(sc.name) AS category, b.service_type,
   co.condo_building_id AS condo_id, co.name AS condo_name,
   b.symptoms, b.base_price, b.payment_method, b.aide_id, b.agreed_price,
   CASE b.status WHEN '${ON_THE_WAY}' THEN 'on_the_way' WHEN '${ARRIVED}' THEN 'arrived' END AS aide_status,
-  b.eta_minutes, rv.rating, rv.review, rv.tip, rv.reviewed_at, b.cancel_reason, b.created_at, b.updated_at`;
+  b.eta_minutes, rv.rating, rv.review, rv.reviewed_at, b.cancel_reason, b.booking_code AS code,
+  b.created_at, b.updated_at`;
 
 // One row per Manong in the shape the apps draw. skills and categories come from their services.
 // shortcut: aggregates every aide on each use; fine for tens of Manongs, make it a view or cache past that.
-const AIDES = `(SELECT a.aide_id AS id, lower(a.first_name) AS key, concat_ws(' ', a.first_name, a.last_name) AS full_name,
+const AIDES = `(SELECT a.id, lower(a.first_name) AS key, concat_ws(' ', a.first_name, a.last_name) AS full_name,
     coalesce(string_agg(c.name, ' & ' ORDER BY c.sort_order), '') AS skills,
     coalesce(array_agg(lower(c.name) ORDER BY c.sort_order) FILTER (WHERE c.name IS NOT NULL), '{}') AS categories,
     a.rating::float AS rating, a.jobs_count, a.profile_photo_path AS photo, NULL::text AS vehicle, a.is_active,
     a.first_name, a.last_name,
     (SELECT coalesce(array_agg(x.condo_building_id), '{}') FROM aide_condominium_accreditations x
-     WHERE x.aide_id = a.aide_id AND x.accreditation_status = 'Accredited') AS condos
+     WHERE x.aide_id = a.id AND x.accreditation_status = 'Accredited') AS condos
   FROM aide_aides a
-  LEFT JOIN aide_aides_categories ac ON ac.aide_id = a.aide_id
+  LEFT JOIN aide_aides_service_categories ac ON ac.aide_id = a.id
   LEFT JOIN aide_service_categories c ON c.service_category_id = ac.service_category_id
-  GROUP BY a.aide_id)`;
+  WHERE NOT a.is_deleted
+  GROUP BY a.id)`;
 const AIDE =
   'id, key, full_name, first_name, last_name, skills, categories, condos, rating, jobs_count, photo, vehicle, is_active';
 const aideJson = (a) =>
@@ -116,9 +120,9 @@ export function pgStore(getDb) {
   // Replaces a Manong's services and/or accredited condos (mock aide management).
   async function setAideLinks(t, id, { categories, condos }) {
     if (categories) {
-      await t(`DELETE FROM aide_aides_categories WHERE aide_id = $1`, [id]);
+      await t(`DELETE FROM aide_aides_service_categories WHERE aide_id = $1`, [id]);
       await t(
-        `INSERT INTO aide_aides_categories (aide_id, service_category_id)
+        `INSERT INTO aide_aides_service_categories (aide_id, service_category_id)
          SELECT $1, service_category_id FROM aide_service_categories WHERE lower(name) = ANY($2)`,
         [id, categories],
       );
@@ -379,17 +383,8 @@ export function pgStore(getDb) {
       ]);
       return { booking, aide: aideRow, offers, charges, messages };
     },
-    // "Need faster arrival?": only while nobody is assigned, and only upward.
-    raiseOffer(residentId, id, price) {
-      return write(
-        q,
-        `UPDATE usr_bookings SET price_offer = $3
-         WHERE booking_id = $1 AND resident_id = $2 AND aide_id IS NULL AND status = ANY($4)
-           AND (price_offer IS NULL OR price_offer < $3) RETURNING booking_id`,
-        [id, residentId, price, OPEN],
-      );
-    },
-    // Takes one Manong's offer: he is assigned at his price, the other open offers expire.
+    // The resident picks one Manong from the queue: he is booked at the resident's price (the minimum
+    // payment), and the rest of the queue expires.
     // Returns { booking } or { error: 'NOT_FOUND' | 'CLOSED' }.
     acceptOffer(residentId, bookingId, offerId) {
       return tx(async (t) => {
@@ -449,16 +444,16 @@ export function pgStore(getDb) {
         [booking_id, aide_id, sender, body],
       );
     },
-    // U16, U17: closes a completed booking with the rating, tip and payment method. Once only.
+    // U16, U17: closes a completed booking with the rating and payment method. Once only.
     // r.praise isn't stored: usr_booking_reviews has no column for it.
     saveReview(residentId, id, r) {
       return tx(async (t) => {
         const [row] = await t(
-          `INSERT INTO usr_booking_reviews (booking_id, rating, review, tip)
-           SELECT booking_id, $3, $4, $5 FROM usr_bookings
-           WHERE booking_id = $1 AND resident_id = $2 AND status = $6
+          `INSERT INTO usr_booking_reviews (booking_id, rating, review)
+           SELECT booking_id, $3, $4 FROM usr_bookings
+           WHERE booking_id = $1 AND resident_id = $2 AND status = $5
            ON CONFLICT (booking_id) DO NOTHING RETURNING booking_id`,
-          [id, residentId, r.rating, r.review ?? '', r.tip, S.COMPLETED],
+          [id, residentId, r.rating, r.review ?? '', S.COMPLETED],
         );
         if (!row) return null;
         if (r.payment_method)
@@ -502,7 +497,9 @@ export function pgStore(getDb) {
     aideCreate(a) {
       return tx(async (t) => {
         const [{ id }] = await t(
-          `INSERT INTO aide_aides (first_name, last_name) VALUES ($1, $2) RETURNING aide_id AS id`,
+          // shortcut: main requires a birthdate the mock page doesn't ask for, so it gets a placeholder.
+          `INSERT INTO aide_aides (first_name, last_name, birthdate, is_active)
+           VALUES ($1, $2, '1990-01-01', true) RETURNING id`,
           [a.first_name, a.last_name],
         );
         await setAideLinks(t, id, a);
@@ -516,7 +513,7 @@ export function pgStore(getDb) {
         const [row] = await t(
           `UPDATE aide_aides SET is_active = COALESCE($2, is_active), first_name = COALESCE($3, first_name),
              last_name = COALESCE($4, last_name)
-           WHERE aide_id = $1 RETURNING aide_id`,
+           WHERE id = $1 RETURNING id`,
           [id, a.is_active ?? null, a.first_name ?? null, a.last_name ?? null],
         );
         if (!row) return null;
@@ -577,13 +574,15 @@ export function pgStore(getDb) {
     aideFindBooking(id) {
       return get(q, id);
     },
-    // One answer per Manong per open request. Returns null if he already answered or it closed.
-    aideMakeOffer(bookingId, aideId, price, kind) {
+    // The Manong accepts and joins the queue at the resident's price (kind 'accept'; no counters).
+    // Returns null if he is already queued or the request closed.
+    aideMakeOffer(bookingId, aideId) {
       return one(
         `INSERT INTO usr_booking_offers (booking_id, aide_id, price, kind)
-         SELECT booking_id, $2, $3, $4 FROM usr_bookings WHERE booking_id = $1 AND aide_id IS NULL AND status = ANY($5)
+         SELECT booking_id, $2, coalesce(price_offer, base_price), 'accept' FROM usr_bookings
+         WHERE booking_id = $1 AND aide_id IS NULL AND status = ANY($3)
          ON CONFLICT (booking_id, aide_id) DO NOTHING RETURNING ${OFFER}`,
-        [bookingId, aideId, price, kind, OPEN],
+        [bookingId, aideId, OPEN],
       );
     },
     // On the way (with ETA) or arrived: real statuses in the database. Only the assigned Manong,

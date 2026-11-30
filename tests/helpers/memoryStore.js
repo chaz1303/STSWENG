@@ -183,7 +183,6 @@ export function memoryStore() {
         aide_status: null,
         eta_minutes: null,
         reviewed_at: null,
-        tip: null,
         ...b,
         address: formatUnitAddress(unitOut(units.find((u) => u.id === b.unit_id))),
         condo_id: units.find((u) => u.id === b.unit_id).condo_building_id,
@@ -217,13 +216,6 @@ export function memoryStore() {
         charges: charges.filter((c) => c.booking_id === id),
         messages: messages.filter((m) => m.booking_id === id && m.aide_id === b.aide_id),
       };
-    },
-    async raiseOffer(resident_id, id, price) {
-      const b = bookings.find((x) => x.id === id && x.resident_id === resident_id);
-      if (!b || b.aide_id || !OPEN.includes(b.status) || (b.price_offer ?? -1) >= price)
-        return null;
-      b.price_offer = price;
-      return own(b);
     },
     async acceptOffer(resident_id, bookingId, offerId) {
       const b = bookings.find((x) => x.id === bookingId && x.resident_id === resident_id);
@@ -330,11 +322,13 @@ export function memoryStore() {
       for (const rows of [bookings, offers, charges, messages]) rows.splice(0);
       return n;
     },
-    async aideMakeOffer(booking_id, aide_id, price, kind) {
+    // Joins the queue at the resident's price, like the SQL (no counters).
+    async aideMakeOffer(booking_id, aide_id) {
       const b = bookings.find((x) => x.id === booking_id);
       if (!b || b.aide_id || !OPEN.includes(b.status)) return null;
       if (offers.some((o) => o.booking_id === booking_id && o.aide_id === aide_id)) return null;
-      const row = { id: randomUUID(), booking_id, aide_id, price, kind, status: 'open' };
+      const price = b.price_offer ?? b.base_price;
+      const row = { id: randomUUID(), booking_id, aide_id, price, kind: 'accept', status: 'open' };
       offers.push(row);
       return row;
     },

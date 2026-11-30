@@ -18,7 +18,7 @@ if (APP5) {
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const NO_UNIT = { id: null, t: 'Add your condo unit', s: 'Tap to add where Manong should go', short: 'No unit yet' };
   const SOMEONE = { key: 'none', name: 'Your Manong', first: 'Manong', ini: 'MJ', img: '', skills: '', rating: '–', jobs: 0, vehicle: '' };
-  const DEMO_OFF = { nF: [], past: [], chat: [], voucher: false, photosA: [], symptomsA: [], live: null, units: [], paid5: 0 };
+  const DEMO_OFF = { nF: [], past: [], chat: [], voucher: false, photosA: [], symptomsA: [], live: null, units: [], paid5: 0, tip: 0 };
 
   // ---------- state with no sample data ----------
   const freshLive = fresh;
@@ -31,7 +31,8 @@ if (APP5) {
   if (st.variant === 'f5') Object.assign(st, DEMO_OFF);
 
   // ---------- small helpers ----------
-  const ref5 = (id) => 'MJ-' + String(id || '').slice(0, 6).toUpperCase();
+  const codes5 = {};
+  const ref5 = (id) => codes5[id] || 'MJ-' + String(id || '').slice(0, 6).toUpperCase();
   const first5 = (name) => String(name || '').split(' ')[0];
   const err5 = (e) => {
     if (e && e.code === 'UNAUTHENTICATED') return; // api5 already sent them to Log in
@@ -43,7 +44,7 @@ if (APP5) {
     const b = st.live && st.live.booking;
     return b ? (b.agreed_price ?? b.price_offer ?? b.base_price ?? 0) : priceA();
   };
-  const total5 = () => agreed5() + approved5().reduce((a, c) => a + c.amount, 0) + (+st.tip || 0);
+  const total5 = () => agreed5() + approved5().reduce((a, c) => a + c.amount, 0);
   const openOffers5 = () => (st.live ? st.live.offers.filter((o) => o.status === 'open') : []);
   // The prototype's templates drop these strings into HTML unescaped, so no tags may get through.
   const plain = (s) => String(s ?? '').replace(/[<>]/g, '');
@@ -173,12 +174,13 @@ if (APP5) {
     st.unit5 = addrA().id;
   }
   function applyBookings(list) {
+    list.forEach((b) => b.code && (codes5[b.id] = b.code));
     st.srv = list;
     st.past = list.filter((b) => b.status === 'Completed' && b.aide && b.reviewed_at).map((b) => ({
       id: ref5(b.id), cat: CATS[b.category] ? b.category : 'repairs', tier: TIER_OF[b.service_type],
       title: `${CATS[b.category] ? CATS[b.category].name : b.category} on ${MON[new Date(b.created_at).getMonth()]} ${new Date(b.created_at).getDate()}`,
-      manong: manong5(b.aide), total: (b.agreed_price ?? b.price_offer ?? b.base_price ?? 0) + (b.charges_total || 0) + (b.tip || 0),
-      agreed: b.agreed_price ?? b.price_offer ?? b.base_price ?? 0, extras: b.charges_total || 0, tip: b.tip || 0, pay: b.payment_method,
+      manong: manong5(b.aide), total: (b.agreed_price ?? b.price_offer ?? b.base_price ?? 0) + (b.charges_total || 0),
+      agreed: b.agreed_price ?? b.price_offer ?? b.base_price ?? 0, extras: b.charges_total || 0, pay: b.payment_method,
     }));
   }
   // Signed in: units, bookings and the open booking. flow5.js calls sync5 after log-in and on Bookings.
@@ -204,6 +206,7 @@ if (APP5) {
   const keyOf5 = (b) => (OPEN_ST.includes(b.status) ? 'finding' : b.status === 'Completed' ? 'done' : b.status === 'In Progress' || b.aide_status ? 'onway' : b.booking_type === 'scheduled' ? 'confirmed' : 'onway');
   function derive5(d) {
     const b = d.booking;
+    if (b.code) codes5[b.id] = b.code;
     if (b.category !== st.cat) setCat5(b.category);
     st.cat = b.category;
     st.tierA = TIER_OF[b.service_type];
@@ -257,7 +260,7 @@ if (APP5) {
     const newOffers = openOffers5().length; // st.live is already d here
     const oldOffers = prev.offers.filter((o) => o.status === 'open').length;
     // Offers that only reopened because the booked Manong backed out aren't new.
-    if (newOffers > oldOffers && !(a.aide_id && !b.aide_id) && st.screen !== 'a-finding') say(`New offer for your ${CATS[b.category] ? CATS[b.category].name.toLowerCase() : ''} request`, 'a-history');
+    if (newOffers > oldOffers && !(a.aide_id && !b.aide_id) && st.screen !== 'a-finding') say(`A Manong accepted your ${CATS[b.category] ? CATS[b.category].name.toLowerCase() : ''} request. Pick from the queue.`, 'a-history');
     const theirs = (x) => x.messages.filter((y) => y.sender === 'aide');
     if (theirs(d).length > theirs(prev).length && !(st.sheet && st.sheet.type === 'chat')) {
       const last = theirs(d)[theirs(d).length - 1];
@@ -312,24 +315,26 @@ if (APP5) {
 
   // ---------- screens ----------
   // Home: the services come from the catalogue; the sample "recent jobs" are gone.
+  // Confirm: the price is the minimum payment; Manongs accept it and queue, nobody haggles.
+  const confirmLive = S['a-confirm'];
+  S['a-confirm'] = () => confirmLive().replace('<small>Your price offer</small>', '<small>Your price (minimum payment)</small>')
+    .replace(/<p>Verified technicians nearby will review your request\.[^<]*<\/p>/, "<p>Verified Manongs nearby who accept your price join a queue, and you pick one. Parts or extra work are added after the job, only if you approve them.</p>");
   const homeLive = S['a-home'];
   S['a-home'] = () => homeLive().replace(/<h2 class="f4h">Recent jobs in your building<\/h2><div class="f4jobs">[\s\S]*?<\/div>/, '');
 
-  // Find your Manong: real offers. Each Manong answers once: takes your price or counters it.
+  // Find your Manong: a queue (marn, 2026-11-30). Manongs who accept the request line up in the order
+  // they accepted, all at your price; you pick one. No negotiation before the job: your price is the
+  // minimum payment, and parts or extra work are settled after the service.
   S['a-finding'] = () => {
-    const o = offer5(), inc = st.inc;
-    const list = openOffers5().map((x) => ({ m: manong5(x.aide), role: x.aide.skills, mins: 0, km: 0, price: x.price, counter: x.kind === 'counter' }));
-    const pill = (v) => `<button class="${inc === v ? 'on' : ''}" data-act="inc5" data-arg="${v}" aria-pressed="${inc === v}">+ ${peso(v)}</button>`;
-    const cards = list.map(offerCard5).join('').replace(/<span>•<\/span><img[^>]*ic-moto[^>]*><span class="eta">[^<]*<\/span>/g, '');
-    return `${statusBar()}${canopy('Find Your Manong', 'Offers from Manongs nearby appear here live.', { backAct: 'home' })}
+    const o = offer5();
+    const list = openOffers5().map((x) => ({ m: manong5(x.aide), role: x.aide.skills, mins: 0, km: 0, price: x.price, counter: false }));
+    const cards = list.map((x, i) => offerCard5(x).replace('Exact Match', `#${i + 1} in queue`).replace('Accepted your offer', 'Accepted your request'))
+      .join('').replace(/<span>•<\/span><img[^>]*ic-moto[^>]*><span class="eta">[^<]*<\/span>/g, '');
+    return `${statusBar()}${canopy('Find Your Manong', 'Manongs who accept your request line up here. Pick one.', { backAct: 'home' })}
   <div class="scroll f5find">${map5('inflow')}
-    <div class="f5card f5status"><i></i><b>Waiting for Manongs nearby...</b><span><small>Your Offer</small><b>${peso(o)}</b></span></div>
-    <div class="f5oh"><h2>Incoming Offers</h2><span>${list.length ? `${list.length} Nearby` : 'Waiting'}</span></div>
-    ${cards || '<p class="f5wait">Manongs nearby are reviewing your request. Offers show up here.</p>'}
-    <section class="f5raise"><div class="hd">${i5('ic-trend')}<div><h4>Need faster arrival?</h4><p>Raise your price to attract more Manongs</p></div></div>
-      <div class="pills">${pill(20)}${pill(50)}${pill(100)}<button data-act="sheet" data-arg="raise5" aria-label="Enter your own amount">${i5('ic-pen')}</button></div>
-      <p class="new">${i5('ic-cash')}<span>New Offer:</span><b>${peso(o + inc)}</b><em>(+${peso(inc)} added)</em></p>
-      <button class="upd" data-act="raise5">${i5('ic-broadcast')}<span>Update Offer</span><span>(${peso(o + inc)})</span></button></section>
+    <div class="f5card f5status"><i></i><b>Waiting for Manongs nearby...</b><span><small>Your price (minimum)</small><b>${peso(o)}</b></span></div>
+    <div class="f5oh"><h2>Manong Queue</h2><span>${list.length ? `${list.length} accepted` : 'Waiting'}</span></div>
+    ${cards || '<p class="f5wait">Manongs nearby are reviewing your request. Those who accept show up here, first come first listed.</p>'}
     <button class="f5card f5warr" data-act="sheet" data-arg="warranty5"><span class="ic">${i5('ic-warranty')}</span><span class="grow"><b>Mang Juan Labor Warranty</b><small>Every booking covers 7-day labor back guarantee</small></span>${i5('ic-chev')}</button>
   </div>
   <div class="f5cta"><button class="f5stop" data-act="cancelFind5">${i5('ic-x-big')}<span>Cancel Request</span></button></div>${homeBar}`;
@@ -364,7 +369,7 @@ if (APP5) {
     if (!p) return '<h3>Receipt not found</h3><button class="btn secondary" data-act="closeSheet">Close</button>';
     const row = (k, v) => `<div><span>${k}</span><span>${v}</span></div>`;
     return `<h3>${esc(CATS[p.cat].name)}, ${esc(TIERS_A[p.tier].name.toLowerCase())}</h3><p class="sub">${p.id} • ${esc(p.title.replace(/^.* on /, ''))} • ${esc(p.manong.name)}</p>
-  <div class="greybox kv" style="margin-bottom:16px">${row('Agreed price', peso(p.agreed))}${p.extras ? row('Extra charges', peso(p.extras)) : ''}${p.tip ? row('Tip', peso(p.tip)) : ''}${row('Paid', `<b>${peso(p.total)}</b>`)}${row('Payment', p.pay === 'gcash' ? 'GCash' : 'Cash')}</div>
+  <div class="greybox kv" style="margin-bottom:16px">${row('Agreed price', peso(p.agreed))}${p.extras ? row('Extra charges', peso(p.extras)) : ''}${row('Paid', `<b>${peso(p.total)}</b>`)}${row('Payment', p.pay === 'gcash' ? 'GCash' : 'Cash')}</div>
   <div class="stack"><button class="btn primary" data-act="rebookF" data-arg="${i}">Book ${esc(p.manong.first)} again</button><button class="btn secondary" data-act="closeSheet">Close</button></div>`;
   };
 
@@ -375,12 +380,14 @@ if (APP5) {
     return pendingLive().replace(/Request sent Oct 20, 4:12 PM/, b ? `Request sent ${fmtWhen5(b.created_at)}` : 'Request sent').replace(/ confirmed at 4:15 PM/, ' confirmed');
   };
 
-  // Order summary: agreed price, approved extra charges, tip.
+  // Order summary: agreed price and approved extra charges (no tip in the shared schema).
   const sumLive = S['a-summary'];
   S['a-summary'] = () => {
     st.partOk = false;
     const rows = `<div><span>Agreed price</span><span>${peso(agreed5())}</span></div>${approved5().map((c) => `<div><span>${esc(c.label)}</span><span>${peso(c.amount)}</span></div>`).join('')}`;
-    return sumLive().replace(/<div><span>Duration<\/span><span>35 mins<\/span><\/div>/, rows).replace(/#MJ-8821/g, '#' + ref5(st.bid));
+    st.tip = 0;
+    return sumLive().replace(/<div><span>Duration<\/span><span>35 mins<\/span><\/div>/, rows).replace(/#MJ-8821/g, '#' + ref5(st.bid))
+      .replace(/<section class="card">\s*<div style="display:flex;gap:8px;align-items:center"><span style="color:#7a5a00">[\s\S]*?<\/section>/, '');
   };
   const thanksLive = S['a-thanks'];
   S['a-thanks'] = () => thanksLive().replace(/(<span>Total paid<\/span><b>)[^<]*(<\/b>)/, `$1${peso(st.paid5)}$2`);
@@ -435,7 +442,7 @@ if (APP5) {
     const c = st.live && st.live.charges.find((x) => x.id === s.arg2 && x.status === 'pending');
     if (!c) return '<h3>Nothing to approve</h3><button class="btn primary" data-act="closeSheet">Close</button>';
     return `<h3>${esc(aideF().first)} needs a part</h3><p class="sub">Approve it before it's added to your bill. Nothing changes unless you say yes.</p>
-  <div class="greybox kv" style="margin-bottom:16px"><div><span>${esc(c.label)}</span><span>${peso(c.amount)}</span></div><div><span>Total with this part</span><span>${peso(total5() - (+st.tip || 0) + c.amount)}</span></div></div>
+  <div class="greybox kv" style="margin-bottom:16px"><div><span>${esc(c.label)}</span><span>${peso(c.amount)}</span></div><div><span>Total with this part</span><span>${peso(total5() + c.amount)}</span></div></div>
   <div class="stack"><button class="btn primary" data-act="charge5" data-arg="${esc(c.id)}" data-arg2="1">Approve ${peso(c.amount)}</button><button class="btn secondary" data-act="charge5" data-arg="${esc(c.id)}" data-arg2="0">Decline</button></div>`;
   };
 
@@ -521,15 +528,6 @@ if (APP5) {
         return refresh5();
       }).catch(err5);
     },
-    raise5() {
-      const id = st.bid, p = offer5() + st.inc;
-      if (!id) return;
-      api5('PATCH', `/bookings/${id}/offer`, { price_offer: p }).then(() => {
-        st.offer = p;
-        toast(`Offer raised to ${peso(p)}. Manongs nearby can see it.`);
-        return refresh5();
-      }).catch(err5);
-    },
     confirmCancelA() {
       if (notCancellable5()) return;
       st.cx5 = { ref: ref5(st.bid), at: new Date() };
@@ -558,7 +556,7 @@ if (APP5) {
     submitA() {
       const b = st.live && st.live.booking;
       if (!b) return go('a-home', { reset: true, replace: true });
-      api5('POST', `/bookings/${b.id}/review`, { rating: st.stars, praise: st.praise.slice(0, 6), review: st.review, tip: +st.tip || 0, payment_method: st.pay }).then(() => {
+      api5('POST', `/bookings/${b.id}/review`, { rating: st.stars, praise: st.praise.slice(0, 6), review: st.review, payment_method: st.pay }).then(() => {
         st.paid5 = total5();
         Object.assign(st, { bid: null, live: null, fb: null, review: '' });
         go('a-thanks', { replace: true });
@@ -567,7 +565,7 @@ if (APP5) {
     },
     receipt() {
       const b = st.live && st.live.booking, m = aideF();
-      const lines = ['MANG JUAN E-RECEIPT', `Booking #${ref5(b && b.id)}`, `${tA().name}: ${peso(agreed5())}`, ...approved5().map((c) => `${c.label}: ${peso(c.amount)}`), `Tip: ${peso(+st.tip || 0)}`, `Total: ${peso(total5())}`, `Paid via ${st.pay === 'gcash' ? 'GCash' : 'Cash'}`, `Manong: ${m.name}`];
+      const lines = ['MANG JUAN E-RECEIPT', `Booking #${ref5(b && b.id)}`, `${tA().name}: ${peso(agreed5())}`, ...approved5().map((c) => `${c.label}: ${peso(c.amount)}`), `Total: ${peso(total5())}`, `Paid via ${st.pay === 'gcash' ? 'GCash' : 'Cash'}`, `Manong: ${m.name}`];
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/plain' }));
       a.download = `mang-juan-receipt-${ref5(b && b.id)}.txt`;

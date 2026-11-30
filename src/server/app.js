@@ -21,7 +21,6 @@ import {
   validateMessage,
   validateOffer,
   validateProgress,
-  validateRaise,
   validateAide,
   validateReview,
 } from '../services/offers.js';
@@ -336,17 +335,6 @@ export function createApp({
     if (!d) return bookingNotFound(res);
     res.json({ ...d, total: billTotal(d.booking, d.charges) });
   });
-  app.patch('/api/bookings/:id/offer', requireResident, async (req, res) => {
-    if (!validIds(req, res)) return;
-    const current = await store.findBooking(req.residentId, req.params.id);
-    if (!current) return bookingNotFound(res);
-    const { value, fields } = validateRaise(req.body, current.price_offer);
-    if (fields) return badFields(res, fields);
-    const booking = await store.raiseOffer(req.residentId, req.params.id, value.price_offer);
-    if (!booking)
-      return fail(res, 409, 'CANNOT_RAISE', 'A Manong is already booked for this request.');
-    res.json({ booking });
-  });
   app.post('/api/bookings/:id/offers/:offerId/accept', requireResident, async (req, res) => {
     if (!validIds(req, res)) return;
     const r = await store.acceptOffer(req.residentId, req.params.id, req.params.offerId);
@@ -459,24 +447,24 @@ export function createApp({
         return badFields(res, { confirm: 'Send confirm: "DELETE" to delete every booking.' });
       res.json({ deleted: await store.aideDeleteAllBookings() });
     });
-    // Take the resident's price (no price, or the same price) or counter it. One answer per Manong.
+    // The Manong accepts the request and joins its queue at the resident's price. One entry per Manong.
     app.post('/api/mock-aide/bookings/:id/offers', async (req, res) => {
-      const { value, fields } = validateOffer(req.body);
+      const { fields } = validateOffer(req.body);
       if (fields) return badFields(res, fields);
       const aide = await aideOf(req, res);
       if (!aide) return;
       const booking = await aideBooking(req, res);
       if (!booking) return;
-      const asked = booking.price_offer ?? booking.base_price;
-      const price = value.price ?? asked;
-      if (price == null) return badFields(res, { price: 'Name your price.' });
-      const problem = checkOffer(aide, booking, price);
-      if (problem?.code) return fail(res, 409, problem.code, problem.message);
-      if (problem) return badFields(res, { price: problem.field });
-      const kind = price === asked ? 'accept' : 'counter';
-      const offer = await store.aideMakeOffer(booking.id, aide.id, price, kind);
+      const problem = checkOffer(aide, booking);
+      if (problem) return fail(res, 409, problem.code, problem.message);
+      const offer = await store.aideMakeOffer(booking.id, aide.id);
       if (!offer)
-        return fail(res, 409, 'CANNOT_OFFER', 'You already answered, or the request is closed.');
+        return fail(
+          res,
+          409,
+          'CANNOT_OFFER',
+          "You're already in the queue, or the request is closed.",
+        );
       res.status(201).json({ offer });
     });
     // Start, finish (the Manong confirms the job is done), or decline a request nobody can take.

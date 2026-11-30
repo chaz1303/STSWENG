@@ -8,20 +8,21 @@ const result = (fields, value) => (Object.keys(fields).length ? { fields } : { v
 export const PAYMENT_METHODS = ['gcash', 'cash'];
 export const AIDE_STATUSES = ['on_the_way', 'arrived'];
 
-// A Manong's answer: no price (or the resident's price) takes the offer, any other price counters it.
+// A Manong accepts a request and joins its queue (marn, 2026-11-30). There is no negotiation before
+// the job: he takes the resident's price, which is the minimum payment; the rest is settled after the
+// service through extra charges. So an offer carries no price of its own.
 export function validateOffer(body) {
   const b = body ?? {};
   const fields = {};
   if (typeof b.aide_id !== 'string' || !b.aide_id) fields.aide_id = 'Choose which Manong you are.';
-  const price = b.price ?? null;
-  if (price !== null && !peso(price, 0, 1e6)) fields.price = 'Enter a whole peso amount.';
-  return result(fields, { aide_id: b.aide_id, price });
+  if (b.price != null)
+    fields.price = "There are no counter offers: Manongs accept at the resident's price.";
+  return result(fields, { aide_id: b.aide_id });
 }
 
-// marn, 2026-11-14: a Manong offers only on his own services, and never below the resident's price
-// (taking it, or countering higher). 2026-11-19: and only in a condo he is accredited at.
-// Returns null when the offer is allowed, else the problem.
-export function checkOffer(aide, booking, price) {
+// A Manong accepts only his own services, and only in a condo he is accredited at.
+// Returns null when he may join the queue, else the problem.
+export function checkOffer(aide, booking) {
   if (!aide.categories.includes(booking.category))
     return { code: 'NOT_YOUR_SERVICE', message: `${booking.category} isn't one of your services.` };
   if (!aide.condos.includes(booking.condo_id))
@@ -29,9 +30,6 @@ export function checkOffer(aide, booking, price) {
       code: 'NOT_ACCREDITED',
       message: `You aren't accredited at ${booking.condo_name}.`,
     };
-  const asked = booking.price_offer ?? booking.base_price;
-  if (asked != null && price < asked)
-    return { field: `Offer at least ₱${asked}, the resident's price.` };
   return null;
 }
 
@@ -86,15 +84,6 @@ export function validateCancelReason(body) {
     : { value: { reason: reason || null } };
 }
 
-// The resident raises the offer while waiting ("Need faster arrival?"). Only up, never down.
-export function validateRaise(body, current) {
-  const p = body?.price_offer;
-  if (!peso(p, 0, 1e6)) return { fields: { price_offer: 'Enter a whole peso amount.' } };
-  if (current != null && p <= current)
-    return { fields: { price_offer: `Offer more than your current ₱${current}.` } };
-  return { value: { price_offer: p } };
-}
-
 export function validateMessage(body) {
   const text = str(body?.body);
   return !text || text.length > 500
@@ -133,17 +122,16 @@ export function validateReview(body) {
     fields.review = 'Write your review as text.';
   const review = str(b.review);
   if (review.length > 500) fields.review = 'Keep the review under 500 characters.';
-  const tip = b.tip ?? 0;
-  if (!peso(tip, 0, 100000)) fields.tip = 'Enter a whole peso tip.';
+  // No tip: the shared schema has nowhere to keep one (usr_booking_reviews dropped it).
   const payment_method = b.payment_method ?? null;
   if (payment_method !== null && !PAYMENT_METHODS.includes(payment_method))
     fields.payment_method = 'Choose GCash or cash.';
-  return result(fields, { rating: b.rating, praise, review, tip, payment_method });
+  return result(fields, { rating: b.rating, praise, review, payment_method });
 }
 
-// U15: the agreed price (or the resident's offer, or the base price) plus approved charges and tip.
+// U15: the agreed price (the resident's minimum, or the base price) plus approved charges.
 export function billTotal(booking, charges = []) {
   const price = booking.agreed_price ?? booking.price_offer ?? booking.base_price ?? 0;
   const extra = charges.filter((c) => c.status === 'approved').reduce((a, c) => a + c.amount, 0);
-  return price + extra + (booking.tip ?? 0);
+  return price + extra;
 }
