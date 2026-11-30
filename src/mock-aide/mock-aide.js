@@ -120,6 +120,12 @@ function controls(b, aide) {
   if (b.status === 'In Progress')
     h += `<div class="row">${btn('bill', 'Work done: go to billing')}</div>`;
   if (b.status === 'Billing') h += `<div class="row">${btn('done', 'Finish job')}</div>`;
+  // Once he has the money (cash or GCash, as the resident chose), the resident's app shows Paid.
+  if (b.status === 'Completed')
+    h +=
+      b.payment_status === 'paid'
+        ? '<p>Paid ✓</p>'
+        : `<div class="row">${btn('paid', `Mark paid (${peso(b.total_amount)} by ${b.payment_method === 'gcash' ? 'GCash' : 'cash'})`)}</div>`;
   if (!DONE.includes(b.status) || b.status === 'Completed')
     h += `<h3>Chat with ${esc(b.resident_name)}</h3>
       <div class="chat">${
@@ -161,6 +167,16 @@ function card(b, aide) {
         .map((c) => `<li>${esc(c.label)}: ${peso(c.amount)}</li>`)
         .join('')}</ul>`
     : '';
+  // Photos the resident added to the request (U04), as short-lived signed links.
+  const photos = (b.attachments ?? []).length
+    ? `<h3>Photos from the resident</h3><div class="row">${b.attachments
+        .map((a) =>
+          a.image_url
+            ? `<a href="${esc(a.image_url)}" target="_blank" rel="noopener"><img src="${esc(a.image_url)}" alt="Request photo" style="max-width:120px;max-height:120px;border-radius:8px" /></a>`
+            : '<i>Photo (no link: storage not set up)</i>',
+        )
+        .join('')}</div>`
+    : '';
   // Who changed the status, from usr_booking_status_history.
   const who = (h) =>
     h.changed_by_role === 'resident'
@@ -194,8 +210,9 @@ function card(b, aide) {
       ${b.total_amount != null ? `<dt>Total</dt><dd>${peso(b.total_amount)} <small class="muted">agreed + extra charges</small></dd>` : ''}
       ${b.started_at ? `<dt>Started</dt><dd>${esc(at(b.started_at))}</dd>` : ''}
       ${b.completed_at ? `<dt>Finished</dt><dd>${esc(at(b.completed_at))}</dd>` : ''}
+      ${b.status === 'Completed' ? `<dt>Payment</dt><dd>${b.payment_status === 'paid' ? 'Paid' : 'Not paid yet'}</dd>` : ''}
       ${b.rating ? `<dt>Review</dt><dd>${'★'.repeat(b.rating)}${b.review ? `<br /><small>${esc(b.review)}</small>` : ''}</dd>` : ''}
-    </dl>${offers}${charges}${history}${controls(b, aide)}
+    </dl>${photos}${offers}${charges}${history}${controls(b, aide)}
   </article>`;
 }
 
@@ -294,6 +311,7 @@ const ACTIONS = {
   bill: (id) => ['PATCH', `/mock-aide/bookings/${id}/status`, { status: 'Billing' }],
   done: (id) => ['PATCH', `/mock-aide/bookings/${id}/status`, { status: 'Completed' }],
   withdraw: (id) => ['POST', `/mock-aide/bookings/${id}/withdraw`, {}],
+  paid: (id) => ['POST', `/mock-aide/bookings/${id}/paid`, {}],
   charge: (id) => [
     'POST',
     `/mock-aide/bookings/${id}/charges`,
@@ -380,9 +398,11 @@ $('sweep').addEventListener('click', async () => {
   );
   if (typed !== 'DELETE') return;
   try {
-    const { deleted } = await api('DELETE', '/mock-aide/bookings', { confirm: 'DELETE' });
+    const { deleted, kept } = await api('DELETE', '/mock-aide/bookings', { confirm: 'DELETE' });
     await load();
-    say(`Deleted ${deleted} booking${deleted === 1 ? '' : 's'}.`);
+    say(
+      `Deleted ${deleted} booking${deleted === 1 ? '' : 's'}.${kept ? ` Kept ${kept} paid by GCash: the admin side has a payout for ${kept === 1 ? 'it' : 'them'}.` : ''}`,
+    );
   } catch (e) {
     say(e.message);
   }

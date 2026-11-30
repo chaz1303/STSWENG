@@ -10,7 +10,13 @@ import {
   verifyPassword,
   verifyToken,
 } from '../services/auth.js';
-import { buildCatalog, CANCELLABLE, validateBooking } from '../services/bookings.js';
+import {
+  buildCatalog,
+  CANCELLABLE,
+  MAX_REQUEST_PHOTOS,
+  REQUEST_EXPIRY_MINUTES,
+  validateBooking,
+} from '../services/bookings.js';
 import {
   billTotal,
   checkOffer,
@@ -97,6 +103,8 @@ export function createApp({
   mockAideKey = process.env.MOCK_AIDE_KEY,
   // Chat photos (migration 009). null turns the photo routes off.
   storage = supabaseStorage(),
+  // How often reading bookings may first end stale requests (0 = every time, for tests).
+  sweepEveryMs = 30 * 1000,
 } = {}) {
   const app = express();
   app.set('trust proxy', 1); // one proxy in front on the host, so req.ip is the client's address
@@ -208,6 +216,21 @@ export function createApp({
   app.get('/api/categories', async (req, res) => {
     const { categories, prices } = await store.listCatalog();
     res.json({ categories: buildCatalog(categories, prices) });
+  });
+
+  // Requests nobody took end as Declined. Done when bookings are read rather than on a timer, because
+  // the host sleeps when idle. A failed sweep never blocks the read.
+  let lastSweep = 0;
+  app.use(['/api/bookings', '/api/mock-aide/bookings'], async (req, res, next) => {
+    if (Date.now() - lastSweep >= sweepEveryMs) {
+      lastSweep = Date.now();
+      try {
+        await store.expireRequests(REQUEST_EXPIRY_MINUTES);
+      } catch (e) {
+        console.error('expireRequests failed:', e.code ?? e.message);
+      }
+    }
+    next();
   });
 
   // Everything below needs a valid access token.
@@ -363,6 +386,15 @@ export function createApp({
     });
     return (await withLinks([message]))[0];
   };
+  // Request photos (U04), each with a signed link like chat photos.
+  const photoLinks = (rows) =>
+    Promise.all(
+      rows.map(async (a) => ({ ...a, image_url: storage && (await storage.link(a.file_url)) })),
+    );
+  // usr_payments and aide_booking_attachments refuse user_side until migration 010 adds its policy.
+  const NO_POLICY = '42501';
+  const notSetUp = (res) =>
+    fail(res, 503, 'NOT_SET_UP', 'Run migration 010 on this database first.');
   const bookingNotFound = (res) => fail(res, 404, 'NOT_FOUND', 'Booking not found.');
   const validIds = (req, res) => {
     const ok = Object.values(req.params).every((v) => UUID.test(v));
@@ -377,8 +409,41 @@ export function createApp({
     res.json({
       ...d,
       messages: await withLinks(d.messages),
+      attachments: await photoLinks(d.attachments),
       total: billTotal(d.booking, d.charges),
     });
+  });
+  // U04: up to MAX_REQUEST_PHOTOS photos on a request, while no Manong is booked yet. Same checks as
+  // chat photos. The row goes in first, so a full or closed request uploads nothing.
+  app.post('/api/bookings/:id/attachments', requireResident, photoParser, async (req, res) => {
+    if (!validIds(req, res)) return;
+    if (!storage) return fail(res, 503, 'NO_STORAGE', 'Photos are not set up on this server yet.');
+    const kind = imageType(req.body);
+    if (!kind) return badFields(res, { image: 'Send a JPEG, PNG or WebP photo of up to 2 MB.' });
+    const path = `${req.params.id}/request/${randomUUID()}.${kind.ext}`;
+    let row;
+    try {
+      row = await store.addAttachment(req.residentId, req.params.id, path, MAX_REQUEST_PHOTOS);
+    } catch (e) {
+      if (e.code === NO_POLICY) return notSetUp(res);
+      throw e;
+    }
+    if (!row) {
+      if (!(await store.findBooking(req.residentId, req.params.id))) return bookingNotFound(res);
+      return fail(
+        res,
+        409,
+        'CANNOT_ADD_PHOTO',
+        `You can add up to ${MAX_REQUEST_PHOTOS} photos before a Manong is booked.`,
+      );
+    }
+    try {
+      await storage.upload(path, req.body, kind.type);
+    } catch (e) {
+      await store.removeAttachment(row.id);
+      throw e;
+    }
+    res.status(201).json({ attachment: (await photoLinks([row]))[0] });
   });
   app.post('/api/bookings/:id/offers/:offerId/accept', requireResident, async (req, res) => {
     if (!validIds(req, res)) return;
@@ -483,15 +548,41 @@ export function createApp({
     });
     app.get('/api/mock-aide/bookings', async (req, res) => {
       const bookings = await store.aideListBookings();
-      for (const b of bookings) b.messages = await withLinks(b.messages);
+      for (const b of bookings) {
+        b.messages = await withLinks(b.messages);
+        b.attachments = await photoLinks(b.attachments);
+      }
       res.json({ bookings });
     });
     // Clean sweep so the free database doesn't fill up with test bookings. Irreversible, so the body
-    // must say { confirm: 'DELETE' }.
+    // must say { confirm: 'DELETE' }. Answers { deleted, kept }: paid non-cash jobs are kept.
     app.delete('/api/mock-aide/bookings', async (req, res) => {
       if (req.body?.confirm !== 'DELETE')
         return badFields(res, { confirm: 'Send confirm: "DELETE" to delete every booking.' });
-      res.json({ deleted: await store.aideDeleteAllBookings() });
+      res.json(await store.aideDeleteAllBookings());
+    });
+    // The booked Manong confirms he was paid for his completed job (cash or GCash, as the resident
+    // chose). The resident sees Paid; no payment gateway is involved.
+    app.post('/api/mock-aide/bookings/:id/paid', async (req, res) => {
+      const aide = await aideOf(req, res);
+      if (!aide) return;
+      const booking = await aideBooking(req, res);
+      if (!booking) return;
+      let payment;
+      try {
+        payment = await store.aideMarkPaid(booking.id, aide.id);
+      } catch (e) {
+        if (e.code === NO_POLICY) return notSetUp(res);
+        throw e;
+      }
+      if (!payment)
+        return fail(
+          res,
+          409,
+          'CANNOT_MARK_PAID',
+          'Only the booked Manong can mark a completed job paid, once.',
+        );
+      res.status(201).json({ payment });
     });
     // The Manong accepts the request and joins its queue at the resident's price. One entry per Manong.
     app.post('/api/mock-aide/bookings/:id/offers', async (req, res) => {
