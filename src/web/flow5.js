@@ -151,7 +151,7 @@ const svc4 = S['a-service'], det4 = S['a-details'], find4 = S['a-finding'], foun
 // Flow 1 cuts long tier text at 60 characters. The Figma card shows two lines.
 const longDesc5 = (h) => Object.values(TIERS_A).reduce((x, t) => (t.desc.length > 60 ? x.replace(t.desc.slice(0, 60) + '….', t.desc.length > 80 ? t.desc.slice(0, 79) + '....' : t.desc) : x), h);
 S['a-service'] = () => (!is5() ? svc4() : longDesc5(baseSvc()).replace(/<div class="afoot">[\s\S]*$/, `<div class="afoot f5foot"><button class="abtn center" data-act="go" data-arg="a-details">Add Details</button>
-    <p class="small center">Need tools or ladder? Mang Juan arrives fully equipped .</p></div>${homeBar}`));
+    <p class="small center">Need tools or ladder? Mang Juan arrives fully equipped.</p></div>${homeBar}`));
 S['a-details'] = () => (!is5() ? det4() : baseDet()
   .replace('Tell Manong what happened', 'Tell Manong What Happened')
   .replace('e.g. kitchen pipe', st.cat === 'plumbing' ? 'e.g. kitchen pipe' : esc((CAT3[st.cat] || {}).ph || 'Tell us what you need'))
@@ -159,9 +159,9 @@ S['a-details'] = () => (!is5() ? det4() : baseDet()
   .replace('to help the aide diagnose faster and bring spare couplings.', st.cat === 'plumbing' ? 'to help the aide diagnose faster and bring spare couplings.' : 'so your Manong knows what to bring.')
   .replace('<div class="afoot" style="background:transparent;box-shadow:none;padding-top:8px">', '<div class="afoot f5foot">')
   .replace(/<button class="abtn" data-act="confirmA">[\s\S]*?<\/button>/, '<button class="abtn center" data-act="toConfirm5">Choose Your Manong</button>')
-  .replace('Mang Juan arrives fully equipped.', 'Mang Juan arrives fully equipped .'));
+  );
 
-const place5 = () => addrA().t.split(',')[0].replace(' Prime', '');
+const place5 = () => addrA().t.split(',')[0];
 const map5 = (cls = '') => `<div class="f5map ${cls}"><img class="m" src="${F5}map.png" alt="" />${i5('radar', 'r')}<i class="ring"></i>
   <span class="mpin"><span>${i5('ic-pin-person')}</span></span><span class="tag">${i5('ic-pin-red')}${esc(place5())}</span></div>`;
 const when5 = () => (st.when === 'now' ? 'Now • Today, Oct 20' : `${DAY_LONG[st.day]}, Oct ${st.day} • ${st.time}`);
@@ -243,15 +243,15 @@ S['a-summary'] = () => {
 S['a-cancelled'] = () => {
   const c = st.cancelled || { m: aideF(), tier: tA().name, cat: cat().name, total: offer5(), pay: st.pay, voucher: st.voucher, reason: 'Customer requested cancellation before technician dispatch' };
   const amt = peso(c.total) + '.00', g = c.pay === 'gcash';
-  return `${statusBar()}<header class="ahead2"><button data-act="home" aria-label="Close">${ic('arrowL')}</button><div class="grow"><h1>${ic('receipt')}Order Summary</h1><p>Service Canceled • Refund &amp; Details</p></div></header>
+  return `${statusBar()}<header class="ahead2"><button data-act="home" aria-label="Close">${ic('arrowL')}</button><div class="grow"><h1>${ic('receipt')}Order Summary</h1><p>Service Cancelled • Refund &amp; Details</p></div></header>
   <div class="scroll"><div class="body f5cx">
-    <div class="status-pill">${i5('ic-x-status')}SERVICE CANCELED • ${g ? 'FULL REFUND' : 'NO CHARGE'}</div>
+    <div class="status-pill">${i5('ic-x-status')}SERVICE CANCELLED • ${g ? 'FULL REFUND' : 'NO CHARGE'}</div>
     <section class="f5rc"><div class="top"><span class="ic">${i5('ic-refund')}</span><div class="grow"><b>Payment &amp; Refund</b><small>Booking ID: #MJ-8821</small></div><div class="amt"><b>₱0.00</b><span>${g ? 'REFUNDED' : 'NOT CHARGED'}</span></div></div>
       <dl><div><dt>Service Requested</dt><dd class="s">${esc(c.tier)} (${esc(c.cat)})</dd></div><div><dt>Original Total</dt><dd>${amt}</dd></div>
         <div><dt>Cancellation Fee</dt><dd><span class="waived">₱0.00 (Waived)</span></dd></div><div><dt>Refund Amount</dt><dd class="b">${g ? amt : '₱0.00'}</dd></div>
         <div><dt>Refund Method</dt><dd class="blue">${g ? 'GCash (Instant • #GC-99412)' : 'Cash, nothing collected'}</dd></div><div><dt>Cancelled At</dt><dd>Today, 10:45 AM</dd></div>
         <div class="why"><dt>Cancellation Reason</dt><dd>${esc(c.reason)}</dd></div></dl>
-      <button class="dl" data-act="notice5">${i5('ic-download')}Download Cancellation Notice / E-Receipt</button></section>
+      <button class="dl" data-act="notice5">${i5('ic-download')}View or print cancellation notice</button></section>
     <section class="f5rc mid"><span class="av">${avF(c.m, 52)}<i>${i5('ic-x-white')}</i></span><b class="nm">${c.m.name}</b>
       <p class="meta">${CATS[st.cat].pro} <span>•</span> <span class="rt">${i5('ic-star-amber')}${c.m.rating} (${c.m.jobs} jobs)</span></p>
       <div class="wallet">${i5('ic-wallet-ok')}<p><b>Wallet Protection:</b> No cancellation penalty was charged.${c.voucher ? ' Your applied voucher <mark>MANONG50</mark> has been restored to your voucher pouch.' : ''}</p></div>
