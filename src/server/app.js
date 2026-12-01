@@ -13,13 +13,17 @@ import {
 import {
   buildCatalog,
   CANCELLABLE,
+  CHAT_CLOSED,
   MAX_REQUEST_PHOTOS,
   REQUEST_EXPIRY_MINUTES,
+  STALE_JOB_HOURS,
   validateBooking,
 } from '../services/bookings.js';
 import {
   billTotal,
   checkOffer,
+  clashes,
+  DEFAULT_AVAILABILITY,
   EARLY_START_MINUTES,
   imageType,
   tooEarlyToStart,
@@ -29,6 +33,8 @@ import {
   validateOffer,
   validateProgress,
   validateAide,
+  validateAvailability,
+  validateReport,
   validateReview,
 } from '../services/offers.js';
 import { MAX_UNITS, validateUnit } from '../services/units.js';
@@ -217,6 +223,10 @@ export function createApp({
     const { categories, prices } = await store.listCatalog();
     res.json({ categories: buildCatalog(categories, prices) });
   });
+  // U02: the buildings a resident can save a unit in, for the app's picker.
+  app.get('/api/condos', async (req, res) => {
+    res.json({ condos: await store.listCondos() });
+  });
 
   // Requests nobody took end as Declined. Done when bookings are read rather than on a timer, because
   // the host sleeps when idle. A failed sweep never blocks the read.
@@ -225,7 +235,7 @@ export function createApp({
     if (Date.now() - lastSweep >= sweepEveryMs) {
       lastSweep = Date.now();
       try {
-        await store.expireRequests(REQUEST_EXPIRY_MINUTES);
+        await store.expireRequests(REQUEST_EXPIRY_MINUTES, STALE_JOB_HOURS);
       } catch (e) {
         console.error('expireRequests failed:', e.code ?? e.message);
       }
@@ -366,7 +376,21 @@ export function createApp({
   // The photo is the raw request body (image/jpeg, image/png or image/webp, 2 MB at most), checked by
   // its bytes. Returns the message, or null once it has answered with an error.
   const photoParser = express.raw({ type: 'image/*', limit: '2mb' });
+  // Chat is for a booked, live job (CHAT_CLOSED). Answers and returns true when it is closed.
+  const chatShut = (res, booking) => {
+    if (!booking.aide_id) fail(res, 409, 'NO_MANONG', 'Chat opens once a Manong is booked.');
+    else if (CHAT_CLOSED.includes(booking.status))
+      fail(
+        res,
+        409,
+        'CHAT_CLOSED',
+        `Chat is closed: this booking is ${booking.status.toLowerCase()}.`,
+      );
+    else return false;
+    return true;
+  };
   const sendPhoto = async (req, res, booking, aide_id, sender) => {
+    if (chatShut(res, booking)) return null;
     if (!storage) {
       fail(res, 503, 'NO_STORAGE', 'Photos are not set up on this server yet.');
       return null;
@@ -391,10 +415,17 @@ export function createApp({
     Promise.all(
       rows.map(async (a) => ({ ...a, image_url: storage && (await storage.link(a.file_url)) })),
     );
-  // usr_payments and aide_booking_attachments refuse user_side until migration 010 adds its policy.
+  // A table whose row level security has no policy for user_side refuses the write: usr_payments and
+  // aide_booking_attachments until migration 010 (test DB) or 011 (main); on main, Manong services,
+  // accreditations and payments until 013.
   const NO_POLICY = '42501';
   const notSetUp = (res) =>
-    fail(res, 503, 'NOT_SET_UP', 'Run migration 010 on this database first.');
+    fail(
+      res,
+      503,
+      'NOT_SET_UP',
+      "This database doesn't let the User Side app write that yet (see db/migrations 010, 011, 013).",
+    );
   const bookingNotFound = (res) => fail(res, 404, 'NOT_FOUND', 'Booking not found.');
   const validIds = (req, res) => {
     const ok = Object.values(req.params).every((v) => UUID.test(v));
@@ -450,6 +481,12 @@ export function createApp({
     const r = await store.acceptOffer(req.residentId, req.params.id, req.params.offerId);
     if (r.error === 'NOT_FOUND') return fail(res, 404, 'NOT_FOUND', 'Offer not found.');
     if (r.error) return fail(res, 409, 'OFFER_CLOSED', 'This offer is no longer available.');
+    // Team 2's A10: he is busy then now, so he leaves the other queues whose times clash with this job.
+    const b = r.booking;
+    const clashing = (await store.aideJobs(b.aide_id))
+      .filter((j) => j.offer_status === 'open' && !j.aide_id && j.id !== b.id && clashes(j, b))
+      .map((j) => j.id);
+    if (clashing.length) await store.aideLeaveQueue(b.aide_id, clashing);
     res.json({ booking: r.booking });
   });
   app.post('/api/bookings/:id/offers/:offerId/decline', requireResident, async (req, res) => {
@@ -462,7 +499,7 @@ export function createApp({
     if (!validIds(req, res)) return;
     const booking = await store.findBooking(req.residentId, req.params.id);
     if (!booking) return bookingNotFound(res);
-    if (!booking.aide_id) return fail(res, 409, 'NO_MANONG', 'Chat opens once a Manong is booked.');
+    if (chatShut(res, booking)) return;
     const { value, fields } = validateMessage(req.body);
     if (fields) return badFields(res, fields);
     const message = await store.addMessage({
@@ -477,7 +514,6 @@ export function createApp({
     if (!validIds(req, res)) return;
     const booking = await store.findBooking(req.residentId, req.params.id);
     if (!booking) return bookingNotFound(res);
-    if (!booking.aide_id) return fail(res, 409, 'NO_MANONG', 'Chat opens once a Manong is booked.');
     const message = await sendPhoto(req, res, booking, booking.aide_id, 'resident');
     if (message) res.status(201).json({ message });
   });
@@ -524,9 +560,37 @@ export function createApp({
     };
     const notYours = (res) =>
       fail(res, 409, 'NOT_YOUR_JOB', 'Only the Manong booked for this job can do that.');
+    // Team 2's A04, A05, A19. Main has no table for availability yet, so the mock keeps it here.
+    // shortcut: in memory, back to "takes anything" when the server restarts; move it to the
+    // database once Team 2 adds availability there.
+    const availability = new Map();
+    const availOf = (id) => availability.get(id) ?? DEFAULT_AVAILABILITY;
+    // A write refused by row level security (see notSetUp) answers 503 and returns undefined.
+    const guarded = async (res, fn) => {
+      try {
+        return await fn();
+      } catch (e) {
+        if (e.code !== NO_POLICY) throw e;
+        notSetUp(res);
+      }
+    };
 
     app.get('/api/mock-aide/aides', async (req, res) => {
-      res.json({ aides: await store.aideList() });
+      const aides = await store.aideList();
+      res.json({ aides: aides.map((a) => ({ ...a, availability: availOf(a.id) })) });
+    });
+    app.put('/api/mock-aide/aides/:aideId/availability', async (req, res) => {
+      if (!UUID.test(req.params.aideId) || !(await store.findAide(req.params.aideId)))
+        return fail(res, 404, 'NOT_FOUND', 'No such Manong.');
+      const { value, fields } = validateAvailability(req.body);
+      if (fields) return badFields(res, fields);
+      availability.set(req.params.aideId, value);
+      res.json({ availability: value });
+    });
+    // His jobs, queue entries and earnings (A17, A18).
+    app.get('/api/mock-aide/aides/:aideId/jobs', async (req, res) => {
+      if (!UUID.test(req.params.aideId)) return fail(res, 404, 'NOT_FOUND', 'No such Manong.');
+      res.json({ jobs: await store.aideJobs(req.params.aideId) });
     });
     app.get('/api/mock-aide/condos', async (req, res) => {
       res.json({ condos: await store.aideCondos() });
@@ -535,14 +599,16 @@ export function createApp({
     app.post('/api/mock-aide/aides', async (req, res) => {
       const { value, fields } = validateAide(req.body);
       if (fields) return badFields(res, fields);
-      res.status(201).json({ aide: await store.aideCreate(value) });
+      const aide = await guarded(res, () => store.aideCreate(value));
+      if (aide) res.status(201).json({ aide });
     });
     app.patch('/api/mock-aide/aides/:aideId', async (req, res) => {
       const notFound = () => fail(res, 404, 'NOT_FOUND', 'No such Manong.');
       if (!UUID.test(req.params.aideId)) return notFound();
       const { value, fields } = validateAide(req.body, { partial: true });
       if (fields) return badFields(res, fields);
-      const aide = await store.aideUpdate(req.params.aideId, value);
+      const aide = await guarded(res, () => store.aideUpdate(req.params.aideId, value));
+      if (aide === undefined) return; // refused, already answered
       if (!aide) return notFound();
       res.json({ aide });
     });
@@ -592,7 +658,10 @@ export function createApp({
       if (!aide) return;
       const booking = await aideBooking(req, res);
       if (!booking) return;
-      const problem = checkOffer(aide, booking);
+      const problem = checkOffer(aide, booking, {
+        availability: availOf(aide.id),
+        jobs: await store.aideJobs(aide.id),
+      });
       if (problem) return fail(res, 409, problem.code, problem.message);
       const offer = await store.aideMakeOffer(booking.id, aide.id);
       if (!offer)
@@ -603,6 +672,16 @@ export function createApp({
           "You're already in the queue, or the request is closed.",
         );
       res.status(201).json({ offer });
+    });
+    // A08: he leaves the queue of a request he joined, while the resident hasn't picked anyone.
+    app.post('/api/mock-aide/bookings/:id/offers/leave', async (req, res) => {
+      const aide = await aideOf(req, res);
+      if (!aide) return;
+      const booking = await aideBooking(req, res);
+      if (!booking) return;
+      if (!(await store.aideLeaveQueue(aide.id, [booking.id])))
+        return fail(res, 409, 'NOT_QUEUED', "You aren't waiting in this request's queue.");
+      res.status(204).end();
     });
     // Start, bill (log extra charges after the job), finish, or decline a request nobody can take.
     // Finishing needs no approval from the resident.
@@ -627,6 +706,13 @@ export function createApp({
         if (!aide) return;
         if (booking.aide_id !== aide.id) return notYours(res);
       }
+      // A14: what he did, required before billing (main refuses Billing without it).
+      let report = null;
+      if (to === S.BILLING) {
+        const r = validateReport(req.body);
+        if (r.fields) return badFields(res, r.fields);
+        report = r.value.report;
+      }
       // bypass_date lets testers start a scheduled job days early (this route is the mock aide only).
       if (to === S.IN_PROGRESS && req.body?.bypass_date !== true && tooEarlyToStart(booking))
         return fail(
@@ -635,7 +721,13 @@ export function createApp({
           'TOO_EARLY',
           `This job is booked for ${new Date(booking.scheduled_for).toLocaleString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' })}. It can start ${EARLY_START_MINUTES} minutes before. Tick "Bypass the date" to start it now.`,
         );
-      const moved = await store.aideSetStatus(booking.id, booking.status, to, booking.aide_id);
+      const moved = await store.aideSetStatus(
+        booking.id,
+        booking.status,
+        to,
+        booking.aide_id,
+        report,
+      );
       if (!moved) return fail(res, 409, 'STALE', 'The booking changed. Refresh and try again.');
       res.json({ booking: moved });
     });
@@ -671,6 +763,23 @@ export function createApp({
       if (!charge) return notYours(res);
       res.status(201).json({ charge });
     });
+    // A13: a charge logged by mistake is voided (kept, but off the bill).
+    app.post('/api/mock-aide/bookings/:id/charges/:chargeId/void', async (req, res) => {
+      const aide = await aideOf(req, res);
+      if (!aide) return;
+      const booking = await aideBooking(req, res);
+      if (!booking) return;
+      if (!UUID.test(req.params.chargeId)) return fail(res, 404, 'NOT_FOUND', 'Charge not found.');
+      const charge = await store.aideVoidCharge(booking.id, req.params.chargeId, aide.id);
+      if (!charge)
+        return fail(
+          res,
+          409,
+          'CANNOT_VOID',
+          'Only the booked Manong can void a charge on his job, before it is finished.',
+        );
+      res.json({ charge });
+    });
     app.post('/api/mock-aide/bookings/:id/photos', photoParser, async (req, res) => {
       const aide = await aideOf(req, res);
       if (!aide) return;
@@ -688,6 +797,7 @@ export function createApp({
       const booking = await aideBooking(req, res);
       if (!booking) return;
       if (booking.aide_id !== aide.id) return notYours(res);
+      if (chatShut(res, booking)) return;
       const message = await store.addMessage({
         booking_id: booking.id,
         aide_id: aide.id,

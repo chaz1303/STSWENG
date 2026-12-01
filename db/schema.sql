@@ -1,5 +1,8 @@
 -- Full schema for a fresh database: main's public schema ("mangjuan-dev", the shared Mang Juan
--- project) as of 2026-11-30, generated from its catalog. It is the same script that rebuilt the
+-- project) as of 2026-11-30, generated from its catalog. Updated by hand on 2026-12-01 with main's
+-- only changes since (checked column by column against main): usr_bookings.report and its two
+-- checks, and usr_booking_charges without aide_id, status 'approved' or 'void', policies through the
+-- booking. Migrations 011 and 013 (user_side's access) are separate files. It is the same script that rebuilt the
 -- "Mang Juan User Side Testing" project as an exact mirror of main (all 969 schema facts match).
 -- Includes the lookup rows (*_ref tables) and the catalogue (6 categories, 18 prices, 1 accredited
 -- condo). Manongs and demo residents come from `npm run seed`.
@@ -38,12 +41,12 @@ CREATE TABLE public.aide_locations (aide_id uuid NOT NULL, last_latitude numeric
 CREATE TABLE public.aide_service_categories (service_category_id uuid NOT NULL, name character varying(60) NOT NULL, description text NOT NULL, sort_order smallint NOT NULL, is_active boolean NOT NULL);
 CREATE TABLE public.aide_service_prices (service_category_id uuid NOT NULL, service_type text NOT NULL, base_price numeric(10,2) NOT NULL);
 CREATE TABLE public.daily_code_counters (prefix text NOT NULL, code_date date NOT NULL, last_val integer NOT NULL);
-CREATE TABLE public.usr_booking_charges (booking_charge_id uuid NOT NULL, booking_id uuid NOT NULL, aide_id uuid NOT NULL, label character varying(80) NOT NULL, amount numeric(10,2) NOT NULL, status text NOT NULL, created_at timestamp with time zone NOT NULL, updated_at timestamp with time zone NOT NULL);
+CREATE TABLE public.usr_booking_charges (booking_charge_id uuid NOT NULL, booking_id uuid NOT NULL, label character varying(80) NOT NULL, amount numeric(10,2) NOT NULL, status text NOT NULL, created_at timestamp with time zone NOT NULL, updated_at timestamp with time zone NOT NULL);
 CREATE TABLE public.usr_booking_messages (booking_message_id uuid NOT NULL, booking_id uuid NOT NULL, aide_id uuid NOT NULL, sender text NOT NULL, body character varying(500), created_at timestamp with time zone NOT NULL, message_type text NOT NULL, attachment_url text);
 CREATE TABLE public.usr_booking_offers (booking_offer_id uuid NOT NULL, booking_id uuid NOT NULL, aide_id uuid NOT NULL, price numeric(10,2) NOT NULL, kind text NOT NULL, status text NOT NULL, created_at timestamp with time zone NOT NULL, updated_at timestamp with time zone NOT NULL);
 CREATE TABLE public.usr_booking_reviews (booking_id uuid NOT NULL, rating smallint NOT NULL, review text NOT NULL, reviewed_at timestamp with time zone NOT NULL);
 CREATE TABLE public.usr_booking_status_history (booking_status_history_id uuid NOT NULL, booking_id uuid NOT NULL, from_status text, to_status text NOT NULL, changed_by_role text NOT NULL, changed_by_id uuid, changed_at timestamp with time zone NOT NULL);
-CREATE TABLE public.usr_bookings (booking_id uuid NOT NULL, resident_id uuid NOT NULL, service_type text NOT NULL, booking_type text NOT NULL, status text NOT NULL, scheduled_for timestamp with time zone, description text NOT NULL, price_offer numeric(10,2), created_at timestamp with time zone NOT NULL, updated_at timestamp with time zone NOT NULL, symptoms text[] NOT NULL, base_price numeric(10,2), aide_id uuid, agreed_price numeric(10,2), eta_minutes smallint, payment_method text, cancel_reason character varying(200), resident_address_id uuid NOT NULL, service_category_id uuid NOT NULL, booking_code text NOT NULL);
+CREATE TABLE public.usr_bookings (booking_id uuid NOT NULL, resident_id uuid NOT NULL, service_type text NOT NULL, booking_type text NOT NULL, status text NOT NULL, scheduled_for timestamp with time zone, description text NOT NULL, price_offer numeric(10,2), created_at timestamp with time zone NOT NULL, updated_at timestamp with time zone NOT NULL, symptoms text[] NOT NULL, base_price numeric(10,2), aide_id uuid, agreed_price numeric(10,2), eta_minutes smallint, payment_method text, cancel_reason character varying(200), resident_address_id uuid NOT NULL, service_category_id uuid NOT NULL, booking_code text NOT NULL, report text);
 CREATE TABLE public.usr_condominiums (condo_building_id uuid NOT NULL, name character varying(120) NOT NULL, street_number character varying(20) NOT NULL, street character varying(150) NOT NULL, barangay character varying(80) NOT NULL, city character varying(60) NOT NULL, province character varying(60) NOT NULL, country character varying(60) NOT NULL, latitude numeric(9,6), longitude numeric(9,6), is_accredited boolean NOT NULL, created_at timestamp with time zone NOT NULL, updated_at timestamp with time zone NOT NULL);
 CREATE TABLE public.usr_payment_method_ref (payment_method citext NOT NULL);
 CREATE TABLE public.usr_payment_status_ref (payment_status citext NOT NULL);
@@ -969,7 +972,7 @@ ALTER TABLE public.aide_service_categories ALTER COLUMN sort_order SET DEFAULT 0
 ALTER TABLE public.daily_code_counters ALTER COLUMN last_val SET DEFAULT 1000;
 ALTER TABLE public.usr_booking_charges ALTER COLUMN booking_charge_id SET DEFAULT gen_random_uuid();
 ALTER TABLE public.usr_booking_charges ALTER COLUMN created_at SET DEFAULT now();
-ALTER TABLE public.usr_booking_charges ALTER COLUMN status SET DEFAULT 'pending'::text;
+ALTER TABLE public.usr_booking_charges ALTER COLUMN status SET DEFAULT 'approved'::text;
 ALTER TABLE public.usr_booking_charges ALTER COLUMN updated_at SET DEFAULT now();
 ALTER TABLE public.usr_booking_messages ALTER COLUMN booking_message_id SET DEFAULT gen_random_uuid();
 ALTER TABLE public.usr_booking_messages ALTER COLUMN created_at SET DEFAULT now();
@@ -1080,7 +1083,7 @@ ALTER TABLE public.daily_code_counters ADD CONSTRAINT daily_code_counters_pkey P
 ALTER TABLE public.usr_booking_charges ADD CONSTRAINT booking_charges_pkey PRIMARY KEY (booking_charge_id);
 ALTER TABLE public.usr_booking_charges ADD CONSTRAINT usr_booking_charges_amount_check CHECK ((amount > (0)::numeric));
 ALTER TABLE public.usr_booking_charges ADD CONSTRAINT usr_booking_charges_label_check CHECK ((length((label)::text) > 0));
-ALTER TABLE public.usr_booking_charges ADD CONSTRAINT usr_booking_charges_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'declined'::text, 'void'::text])));
+ALTER TABLE public.usr_booking_charges ADD CONSTRAINT usr_booking_charges_status_check CHECK ((status = ANY (ARRAY['approved'::text, 'void'::text])));
 ALTER TABLE public.usr_booking_messages ADD CONSTRAINT booking_messages_pkey PRIMARY KEY (booking_message_id);
 ALTER TABLE public.usr_booking_messages ADD CONSTRAINT usr_booking_messages_attachment_check CHECK ((((message_type = 'TEXT'::text) AND (attachment_url IS NULL) AND (body IS NOT NULL) AND (length(TRIM(BOTH FROM body)) > 0)) OR ((message_type = 'IMAGE'::text) AND (body IS NULL) AND (attachment_url IS NOT NULL) AND (length(TRIM(BOTH FROM attachment_url)) > 0))));
 ALTER TABLE public.usr_booking_messages ADD CONSTRAINT usr_booking_messages_body_check CHECK ((length((body)::text) > 0));
@@ -1104,6 +1107,8 @@ ALTER TABLE public.usr_bookings ADD CONSTRAINT usr_bookings_booking_type_check C
 ALTER TABLE public.usr_bookings ADD CONSTRAINT usr_bookings_cancel_reason_check CHECK (((cancel_reason IS NULL) OR (status = 'Cancelled'::text)));
 ALTER TABLE public.usr_bookings ADD CONSTRAINT usr_bookings_eta_check CHECK (((eta_minutes >= 0) AND (eta_minutes <= 600)));
 ALTER TABLE public.usr_bookings ADD CONSTRAINT usr_bookings_payment_method_check CHECK ((payment_method = ANY (ARRAY['gcash'::text, 'cash'::text])));
+ALTER TABLE public.usr_bookings ADD CONSTRAINT usr_bookings_report_len_check CHECK (((report IS NULL) OR (length(report) <= 500)));
+ALTER TABLE public.usr_bookings ADD CONSTRAINT usr_bookings_report_required_check CHECK (((status <> ALL (ARRAY['Billing'::text, 'Completed'::text])) OR (length(btrim(COALESCE(report, ''::text))) > 0)));
 ALTER TABLE public.usr_bookings ADD CONSTRAINT usr_bookings_prices_check CHECK (((price_offer >= (0)::numeric) AND (base_price >= (0)::numeric) AND (agreed_price >= (0)::numeric)));
 ALTER TABLE public.usr_bookings ADD CONSTRAINT usr_bookings_scheduled_check CHECK (((booking_type = 'scheduled'::text) = (scheduled_for IS NOT NULL)));
 ALTER TABLE public.usr_bookings ADD CONSTRAINT usr_bookings_service_type_check CHECK ((service_type = ANY (ARRAY['CHECKUP'::text, 'STANDARD'::text, 'MAJOR'::text])));
@@ -1413,7 +1418,9 @@ CREATE POLICY "Aides can read own profile" ON public.aide_aides AS PERMISSIVE FO
 CREATE POLICY "Aides can update own profile" ON public.aide_aides AS PERMISSIVE FOR UPDATE TO authenticated USING ((auth.uid() = id)) WITH CHECK ((auth.uid() = id));
 CREATE POLICY "Allow public read access" ON public.aide_aides AS PERMISSIVE FOR SELECT TO PUBLIC USING (true);
 CREATE POLICY "Inserting an Aide" ON public.aide_aides AS PERMISSIVE FOR INSERT TO PUBLIC WITH CHECK (true);
-CREATE POLICY "Aides can delete their own service Categories" ON public.aide_aides_service_categories AS PERMISSIVE FOR DELETE TO authenticated USING ((auth.uid() = aide_id));
+CREATE POLICY "Aides can delete their own service Categories" ON public.aide_aides_service_categories AS PERMISSIVE FOR DELETE TO authenticated USING (EXISTS ( SELECT 1
+   FROM usr_bookings b
+  WHERE ((b.booking_id = usr_booking_charges.booking_id) AND (b.aide_id = auth.uid()))));
 CREATE POLICY "Aides can insert their own service Categories" ON public.aide_aides_service_categories AS PERMISSIVE FOR INSERT TO authenticated WITH CHECK ((auth.uid() = aide_id));
 CREATE POLICY "Aides can read their own service Categories" ON public.aide_aides_service_categories AS PERMISSIVE FOR SELECT TO authenticated USING ((auth.uid() = aide_id));
 CREATE POLICY "Aides can update their own service Categories" ON public.aide_aides_service_categories AS PERMISSIVE FOR UPDATE TO authenticated USING ((auth.uid() = aide_id)) WITH CHECK ((auth.uid() = aide_id));
@@ -1426,8 +1433,12 @@ CREATE POLICY "Residents can read assigned active aide location" ON public.aide_
 CREATE POLICY aide_side_manage_locations ON public.aide_locations AS PERMISSIVE FOR ALL TO aide_side USING (true) WITH CHECK (true);
 CREATE POLICY "Authenticated can read service categories" ON public.aide_service_categories AS PERMISSIVE FOR SELECT TO authenticated USING (true);
 CREATE POLICY "Aides can delete own booking charges" ON public.usr_booking_charges AS PERMISSIVE FOR DELETE TO authenticated USING ((auth.uid() = aide_id));
-CREATE POLICY "Aides can insert own booking charges" ON public.usr_booking_charges AS PERMISSIVE FOR INSERT TO authenticated WITH CHECK ((auth.uid() = aide_id));
-CREATE POLICY "Aides can read own booking charges" ON public.usr_booking_charges AS PERMISSIVE FOR SELECT TO authenticated USING ((auth.uid() = aide_id));
+CREATE POLICY "Aides can insert own booking charges" ON public.usr_booking_charges AS PERMISSIVE FOR INSERT TO authenticated WITH CHECK (EXISTS ( SELECT 1
+   FROM usr_bookings b
+  WHERE ((b.booking_id = usr_booking_charges.booking_id) AND (b.aide_id = auth.uid()))));
+CREATE POLICY "Aides can read own booking charges" ON public.usr_booking_charges AS PERMISSIVE FOR SELECT TO authenticated USING (EXISTS ( SELECT 1
+   FROM usr_bookings b
+  WHERE ((b.booking_id = usr_booking_charges.booking_id) AND (b.aide_id = auth.uid()))));
 CREATE POLICY "Aides can read their booking messages" ON public.usr_booking_messages AS PERMISSIVE FOR SELECT TO authenticated USING ((aide_id = auth.uid()));
 CREATE POLICY "Aides can send messages on their bookings" ON public.usr_booking_messages AS PERMISSIVE FOR INSERT TO authenticated WITH CHECK (((aide_id = auth.uid()) AND (sender = 'aide'::text)));
 CREATE POLICY "Allow anon select offers" ON public.usr_booking_offers AS PERMISSIVE FOR SELECT TO anon, authenticated USING (true);

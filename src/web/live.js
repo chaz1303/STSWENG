@@ -15,12 +15,33 @@ if (APP5) {
   const WORKING_ST = ['In Progress', 'Billing'];
   const ACTIVE_ST = [...OPEN_ST, 'Accepted', 'Confirmed', ...WORKING_ST];
   const BOOKING_SCREENS = ['a-finding', 'a-found', 'a-pending', 'a-declined', 'a-summary'];
+  const COMPOSE_SCREENS = ['a-service', 'a-details', 'a-confirm'];
   const WATCH_SCREENS = [...BOOKING_SCREENS, 'a-home', 'a-history', 'a-account', 'a-messages', 'a-notifs'];
   const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const NO_UNIT = { id: null, t: 'Add your condo unit', s: 'Tap to add where Manong should go', short: 'No unit yet' };
+  const LOADING_UNIT = { id: null, t: 'Loading your unit…', s: '', short: 'Loading…' };
   const SOMEONE = { key: 'none', name: 'Your Manong', first: 'Manong', ini: 'MJ', img: '', skills: '', rating: '–', jobs: 0, vehicle: '' };
   const DEMO_OFF = { nF: [], past: [], chat: [], voucher: false, photosA: [], symptomsA: [], live: null, units: [], paid5: 0, tip: 0 };
+  // This device's own lists, kept across visits. Private mode just doesn't keep them.
+  const saved5 = (k, d) => {
+    try {
+      return JSON.parse(localStorage.getItem(k)) ?? d;
+    } catch {
+      return d;
+    }
+  };
+  // Account > Notifications (U20).
+  const switches5 = () => ({ book: true, ...saved5('mj_notif_sw', {}) });
+  // Finished jobs the resident chose not to rate ("Skip for now"): they no longer hold up a new booking.
+  const skipped5 = () => new Set(saved5('mj_skip_rate', []));
+  const skip5 = (id) => {
+    try {
+      localStorage.setItem('mj_skip_rate', JSON.stringify([...skipped5(), id].slice(-50)));
+    } catch {
+      /* private mode: kept for this visit only */
+    }
+  };
 
   // ---------- state with no sample data ----------
   const freshLive = fresh;
@@ -28,9 +49,9 @@ if (APP5) {
     if (v !== 'f5') return freshLive(v);
     // Logout calls fresh(): the next person on this device must not see the last resident's units.
     ADDRESSES.splice(0, ADDRESSES.length, NO_UNIT);
-    return Object.assign(freshLive(v), DEMO_OFF);
+    return Object.assign(freshLive(v), DEMO_OFF, { sw: switches5() });
   };
-  if (st.variant === 'f5') Object.assign(st, DEMO_OFF);
+  if (st.variant === 'f5') Object.assign(st, DEMO_OFF, { sw: switches5() });
 
   // ---------- small helpers ----------
   const codes5 = {};
@@ -40,7 +61,8 @@ if (APP5) {
     if (e && e.code === 'UNAUTHENTICATED') return; // api5 already sent them to Log in
     toast(e && e.offline ? "Can't reach the server right now. Please try again in a moment." : (e && e.fields && Object.values(e.fields)[0]) || (e && e.message) || 'Something went wrong');
   };
-  const isLive5 = (b) => ACTIVE_ST.includes(b.status) || (b.status === 'Completed' && b.aide_id && !b.reviewed_at);
+  const isLive5 = (b) => ACTIVE_ST.includes(b.status) || (b.status === 'Completed' && b.aide_id && !b.reviewed_at && !skipped5().has(b.id));
+  const settled5 = (b) => b.status === 'Completed' && (b.reviewed_at || skipped5().has(b.id));
   // Extra charges need no approval: whatever the Manong logs while billing is on the bill.
   const charges5 = () => (st.live ? st.live.charges : []);
   const agreed5 = () => {
@@ -136,6 +158,8 @@ if (APP5) {
   }
   const renderLive = render;
   render = (c) => {
+    // A dropped session (expired token) never loads units: back to "Add your condo unit".
+    if (ADDRESSES[0] === LOADING_UNIT && !token5()) ADDRESSES.splice(0, ADDRESSES.length, NO_UNIT);
     renderLive(c);
     fixScreen5();
   };
@@ -185,13 +209,13 @@ if (APP5) {
   function applyBookings(list) {
     list.forEach((b) => b.code && (codes5[b.id] = b.code));
     st.srv = list;
-    st.past = list.filter((b) => b.status === 'Completed' && b.aide && b.reviewed_at).map((b) => ({
+    st.past = list.filter((b) => b.aide && settled5(b)).map((b) => ({
       id: ref5(b.id), cat: CATS[b.category] ? b.category : 'repairs', tier: TIER_OF[b.service_type],
       // This booking's own category's tier name: TIERS_A holds whichever category was opened last.
       tierName: b.category !== 'plumbing' && CAT3[b.category] ? cap5(CAT3[b.category].tiers[TIER_OF[b.service_type][0]].name) : TIERS_PLUMB5[TIER_OF[b.service_type]].name,
       title: `${CATS[b.category] ? CATS[b.category].name : b.category} on ${MON[new Date(b.created_at).getMonth()]} ${new Date(b.created_at).getDate()}`,
       manong: manong5(b.aide), total: (b.agreed_price ?? b.price_offer ?? b.base_price ?? 0) + (b.charges_total || 0),
-      agreed: b.agreed_price ?? b.price_offer ?? b.base_price ?? 0, extras: b.charges_total || 0, pay: b.payment_method, unpaid: b.payment_status !== 'paid',
+      agreed: b.agreed_price ?? b.price_offer ?? b.base_price ?? 0, extras: b.charges_total || 0, pay: b.payment_method, unpaid: b.payment_status !== 'paid', report: plain(b.report || ''),
     }));
   }
   // Signed in: units, bookings and the open booking. flow5.js calls sync5 after log-in and on Bookings.
@@ -201,7 +225,10 @@ if (APP5) {
       const [{ units }, { bookings }] = await Promise.all([api5('GET', '/me/units'), api5('GET', '/bookings')]);
       applyUnits(units);
       applyBookings(bookings);
-      if (!st.bid) {
+      news5(bookings);
+      // Opens the newest live booking when none is open, but never while a new request is being
+      // filled in: opening one rewrites the category, tier and price the form uses.
+      if (!st.bid && !COMPOSE_SCREENS.includes(st.screen)) {
         const a = bookings.find(isLive5);
         if (a) st.bid = a.id;
       }
@@ -254,7 +281,9 @@ if (APP5) {
     const a = prev && prev.booking, b = d.booking;
     if (!a || a.id !== b.id) return;
     const m = manong5(d.aide) || SOMEONE, pm = manong5(prev.aide) || SOMEONE;
+    const on = st.sw.book !== false; // Account > Notifications > Booking updates
     const say = (t, to = 'a-home') => {
+      if (!on) return;
       pushN(t, to);
       toast(t);
     };
@@ -263,7 +292,8 @@ if (APP5) {
     else if (b.eta_minutes !== a.eta_minutes && b.aide_status === 'on_the_way') toast(`${m.first} is about ${b.eta_minutes} mins away`);
     if (b.aide_status !== a.aide_status && b.aide_status === 'arrived') say(`${m.first} has arrived`);
     if (b.status !== a.status) {
-      if (b.status === 'In Progress') say(`${m.first} started the job`);
+      // Arriving and starting can land in the same poll; say both.
+      if (b.status === 'In Progress') say(a.aide_status === 'arrived' ? `${m.first} started the job` : `${m.first} has arrived and started the job`);
       if (b.status === 'Billing') say(`${m.first} finished the work and is preparing your bill`);
       if (b.status === 'Completed') say(`${m.first} marked the job done. Review and pay.`, 'a-history');
       if (b.status === 'Declined') say('No Manong could take your request. Nothing was charged.', 'a-history');
@@ -273,7 +303,7 @@ if (APP5) {
     // Offers that only reopened because the booked Manong backed out aren't new.
     if (newOffers > oldOffers && !(a.aide_id && !b.aide_id) && st.screen !== 'a-finding') say(`A Manong accepted your ${CATS[b.category] ? CATS[b.category].name.toLowerCase() : ''} request. Pick from the queue.`, 'a-history');
     const theirs = (x) => x.messages.filter((y) => y.sender === 'aide');
-    if (theirs(d).length > theirs(prev).length && !(st.sheet && st.sheet.type === 'chat')) {
+    if (on && theirs(d).length > theirs(prev).length && !(st.sheet && st.sheet.type === 'chat')) {
       const last = theirs(d)[theirs(d).length - 1];
       const said = last.type === 'IMAGE' ? 'sent a photo' : last.body;
       pushN(`${m.first}: ${said}`, 'a-messages');
@@ -317,6 +347,49 @@ if (APP5) {
       st.stack = ['a-home'];
     } else if (WATCH_SCREENS.includes(st.screen)) rerender5();
   }
+  // U20 for every booking, not just the open one: the list is polled too, and a change on a booking
+  // the resident doesn't have open becomes a notification that leads to Bookings.
+  const seen5 = new Map();
+  function news5(list) {
+    const on = st.sw.book !== false;
+    for (const b of list) {
+      const was = seen5.get(b.id);
+      seen5.set(b.id, b);
+      if (!was || b.id === st.bid || !on) continue;
+      const cat = CATS[b.category] ? CATS[b.category].name.toLowerCase() : b.category;
+      const who = b.aide ? first5(b.aide.full_name) : was.aide ? first5(was.aide.full_name) : 'Your Manong';
+      const say = (t) => {
+        pushN(t, 'a-history');
+        toast(t);
+      };
+      if (b.open_offers > was.open_offers && !b.aide_id) say(`A Manong accepted your ${cat} request. Pick from the queue in Bookings.`);
+      if (was.aide_id && !b.aide_id && OPEN_ST.includes(b.status)) say(`${who} cancelled your ${cat} job. Choose another Manong in Bookings.`);
+      if (b.aide_status !== was.aide_status && b.aide_status === 'on_the_way') say(`${who} is on the way for your ${cat} job`);
+      if (b.aide_status !== was.aide_status && b.aide_status === 'arrived') say(`${who} has arrived for your ${cat} job`);
+      if (b.status !== was.status) {
+        if (b.status === 'In Progress') say(`${who} started your ${cat} job`);
+        if (b.status === 'Billing') say(`${who} finished your ${cat} job and is preparing the bill`);
+        if (b.status === 'Completed') say(`${who} marked your ${cat} job done. Review and pay in Bookings.`);
+        if (b.status === 'Declined') say(`No Manong could take your ${cat} request. Nothing was charged.`);
+      }
+      if (b.aide_messages > was.aide_messages) say(`${who} sent a message about your ${cat} job`);
+    }
+  }
+  let listing = false;
+  setInterval(async () => {
+    if (listing || !st.user || document.hidden) return;
+    listing = true;
+    try {
+      const { bookings } = await api5('GET', '/bookings');
+      applyBookings(bookings);
+      news5(bookings);
+      if (['a-home', 'a-history'].includes(st.screen) && !st.sheet) rerender5();
+    } catch {
+      /* offline for a moment: the next poll tries again */
+    } finally {
+      listing = false;
+    }
+  }, 6000);
   let polling = false;
   setInterval(async () => {
     if (polling || !st.user || !st.bid || document.hidden) return;
@@ -348,7 +421,7 @@ if (APP5) {
     const cards = list.map((x, i) => offerCard5(x).replace('Exact Match', `#${i + 1} in queue`).replace('Accepted your offer', 'Accepted your request'))
       .join('').replace(/<span>•<\/span><img[^>]*ic-moto[^>]*><span class="eta">[^<]*<\/span>/g, '');
     return `${statusBar()}${canopy('Find Your Manong', 'Manongs who accept your request line up here. Pick one.', { backAct: 'home' })}
-  <div class="scroll f5find">${map5('inflow')}
+  <div class="scroll f5find" style="padding-bottom:110px">${map5('inflow')}
     <div class="f5card f5status"><i></i><b>Waiting for Manongs nearby...</b><span><small>Your price (minimum)</small><b>${peso(o)}</b></span></div>
     <div class="f5oh"><h2>Manong Queue</h2><span>${list.length ? `${list.length} accepted` : 'Waiting'}</span></div>
     ${cards || '<p class="f5wait">Manongs nearby are reviewing your request. Those who accept show up here, first come first listed.</p>'}
@@ -373,19 +446,30 @@ if (APP5) {
   S['a-found'] = () => {
     const b = st.live && st.live.booking, ref = ref5(b && b.id);
     // No GPS: the status comes from what the Manong taps on his side.
-    let h = foundLive().replace(/<button class="abtn center" data-act="jobDoneA"[\s\S]*?<\/button>/, '').replace(/MJ-8821/g, ref)
+    const pass = st.live && st.live.gate_pass;
+    let h = foundLive().replace(/<button class="abtn center" data-act="jobDoneA"[\s\S]*?<\/button>/, '')
+      .replace('PIN: MJ-8821', pass ? `Pass code: ${esc(pass)}` : 'Tap to show the guard').replace(/MJ-8821/g, ref)
       .replace('Real-time dispatch & GPS updates to your door.', 'Updates as your Manong heads over and works.');
     if (b && b.status === 'In Progress') h = h.replace('Manong is at your door', 'Job in progress').replace('Manong Has Arrived', 'Job In Progress');
+    const noCancel = (x) => x.replace(/<button class="agrey" data-act="sheet" data-arg="cancelReportA">[\s\S]*?<\/button>/, '');
     if (b && b.status === 'Billing') {
       h = h.replace('Manong is at your door', 'Preparing your bill').replace('Manong Has Arrived', 'Work Done');
       // What he has logged so far; it's final when he finishes the job.
       const list = charges5().map((c) => `<div><span>${esc(c.label)}</span><span>${peso(c.amount)}</span></div>`).join('');
       h = h.replace('<button class="agrey" data-act="sheet" data-arg="cancelReportA">', `<div class="greybox kv" style="margin-bottom:10px"><div><span>Agreed price</span><span>${peso(agreed5())}</span></div>${list}<div><span>Total so far</span><span><b>${peso(total5())}</b></span></div></div><button class="agrey" data-act="sheet" data-arg="cancelReportA">`);
     }
-    return h;
+    return b && WORKING_ST.includes(b.status) ? noCancel(h) : h;
   };
-  const qrLive = SHEETS.qr;
-  SHEETS.qr = (s) => qrLive(s).replace(/MJ-8821/g, ref5(st.bid));
+  const set5 = (obj, k, value) => Object.defineProperty(obj, k, { configurable: true, enumerable: true, writable: true, value });
+  set5(SHEETS, 'qr', () => {
+    const d = st.live, a = d && d.aide;
+    const row = (k, v) => `<div><span>${k}</span><span>${v}</span></div>`;
+    const body = !a ? '<p class="sub">Your gate pass shows here once a Manong is booked.</p>'
+      : `<p class="sub">Show this to the guard at ${esc(d.booking.condo_name)}.</p>
+    <div class="greybox kv" style="margin-bottom:12px">${row('Manong', `<b>${esc(a.full_name)}</b>`)}${row('Booking', esc(ref5(st.bid)))}${row('Unit', esc(addrA().short))}${row('Pass code', d.gate_pass ? `<b>${esc(d.gate_pass)}</b>` : 'None on file')}</div>
+    ${d.gate_pass ? '' : '<p class="sub">His accreditation here has no pass code yet, so the guard checks his name against your booking.</p>'}`;
+    return `<h3 style="text-align:center">Lobby gate pass</h3>${body}<button class="btn primary" data-act="closeSheet">Done</button>`;
+  });
   // Chat: the server takes up to 500 characters, and photos (sent on their own, no caption).
   const chatLive = SHEETS.chat;
   const bubble5 = (m) => `<div class="bubble ${m.me ? 'me' : 'them'}">${esc(m.t)}</div>`;
@@ -402,7 +486,8 @@ if (APP5) {
     const row = (k, v) => `<div><span>${k}</span><span>${v}</span></div>`;
     return `<h3>${esc(CATS[p.cat].name)}, ${esc(p.tierName.toLowerCase())}</h3><p class="sub">${p.id} • ${esc(p.title.replace(/^.* on /, ''))} • ${esc(p.manong.name)}</p>
   <div class="greybox kv" style="margin-bottom:16px">${row('Agreed price', peso(p.agreed))}${p.extras ? row('Extra charges', peso(p.extras)) : ''}${row('Total', `<b>${peso(p.total)}</b>`)}${row('Payment', `${p.pay === 'gcash' ? 'GCash' : 'Cash'}, ${p.unpaid ? 'not paid yet' : 'paid'}`)}</div>
-  <div class="stack"><button class="btn primary" data-act="rebookF" data-arg="${i}">Book ${esc(p.manong.first)} again</button><button class="btn secondary" data-act="closeSheet">Close</button></div>`;
+  ${p.report ? `<p class="sub" style="margin:-6px 0 16px"><b>Work done:</b> ${esc(p.report)}</p>` : ''}
+  <div class="stack"><button class="btn primary" data-act="rebookF" data-arg="${i}">Book this again</button><button class="btn secondary" data-act="closeSheet">Close</button></div>`;
   };
 
   // Scheduled and confirmed: real request time.
@@ -416,13 +501,15 @@ if (APP5) {
   const sumLive = S['a-summary'];
   S['a-summary'] = () => {
     st.partOk = false;
-    const rows = `<div><span>Agreed price</span><span>${peso(agreed5())}</span></div>${charges5().map((c) => `<div><span>${esc(c.label)}</span><span>${peso(c.amount)}</span></div>`).join('')}`;
+    const b = st.live && st.live.booking;
+    const rows = `<div><span>Agreed price</span><span>${peso(agreed5())}</span></div>${charges5().map((c) => `<div><span>${esc(c.label)}</span><span>${peso(c.amount)}</span></div>`).join('')}${b && b.report ? `<div><span>Work done</span><span style="text-align:right;max-width:65%">${esc(b.report)}</span></div>` : ''}`;
     st.tip = 0;
     return sumLive().replace(/<div><span>Duration<\/span><span>35 mins<\/span><\/div>/, rows).replace(/#MJ-8821/g, '#' + ref5(st.bid))
       .replace(/<section class="card">\s*<div style="display:flex;gap:8px;align-items:center"><span style="color:#7a5a00">[\s\S]*?<\/section>/, '')
       // There is no payment gateway or escrow: the resident pays the Manong directly.
       .replace('GCASH PAID', paid5() ? 'PAID BY GCASH' : 'PAY BY GCASH').replace('PAY IN CASH', paid5() ? 'PAID IN CASH' : 'PAY IN CASH')
-      .replace('GCash (Paid Escrow)', 'GCash to your Manong');
+      .replace('GCash (Paid Escrow)', 'GCash to your Manong')
+      .replace('<button class="f4txt" data-act="home">Skip for now</button>', '<button class="f4txt" data-act="skipRate5">Skip for now</button>');
   };
   const payLive = SHEETS.payA;
   SHEETS.payA = (s) => payLive(s).replace('Held in escrow until the job is done', 'Send to your Manong after the job');
@@ -436,8 +523,7 @@ if (APP5) {
     const m = st.live && st.live.aide ? aideF() : null, last = st.chat[st.chat.length - 1];
     return tabsF(`${statusBar()}<div class="ohome">${topF('Messages')}
   <div class="scroll" style="padding:16px"><div class="list">
-    ${m ? `<button class="listrow" data-act="sheet" data-arg="chat">${avF(m, 48)}<div class="grow"><b>${esc(m.name)}</b><small>${esc(last ? last.t : `Say hi to ${m.first}`)}</small></div></button>` : '<p class="empty" style="margin:8px 4px 16px">Chat with your Manong opens here once you accept an offer.</p>'}
-    <button class="listrow" data-act="toast" data-arg="Mang Juan support replies within 5 minutes"><img src="${A}svg/mang-juan-badge.svg" alt="" style="width:48px;height:48px;border-radius:50%" /><div class="grow"><b>Mang Juan Support</b><small>How can we help you today?</small></div></button></div></div>${oldTabs('a-messages')}</div>${homeBar}`);
+    ${m ? `<button class="listrow" data-act="sheet" data-arg="chat">${avF(m, 48)}<div class="grow"><b>${esc(m.name)}</b><small>${esc(last ? last.t : `Say hi to ${m.first}`)}</small></div></button>` : '<p class="empty" style="margin:8px 4px 16px">Chat with your Manong opens here once you accept an offer.</p>'}</div></div>${oldTabs('a-messages')}</div>${homeBar}`);
   };
 
   // Bookings: the open booking is the strip/active row, so it isn't listed twice; finished jobs are receipts.
@@ -445,7 +531,7 @@ if (APP5) {
   S['a-history'] = () => {
     const keep = st.srv;
     // Rows show the agreed price once a Manong was booked, not the first offer.
-    st.srv = (st.srv || []).filter((b) => b.id !== st.bid && !(b.status === 'Completed' && b.reviewed_at))
+    st.srv = (st.srv || []).filter((b) => b.id !== st.bid && !settled5(b))
       .map((b) => ({ ...b, price_offer: b.agreed_price ?? b.price_offer }));
     try {
       return histLive();
@@ -457,28 +543,88 @@ if (APP5) {
   // Account: real profile (me5 in flow5.js) with an Edit sheet; no sample promo.
   const acctLive = S['a-account'];
   S['a-account'] = () => acctLive().replace('data-act="toast" data-arg="Profile editing is not in this prototype"', 'data-act="profile5"').replace(/<button class="f4promo"[\s\S]*?<\/button>/, '')
-    .replace(/(<b>Addresses<\/b><small>)\d+ saved/, `$1${st.units.length} saved`);
+    .replace(/(<b>Addresses<\/b><small>)\d+ saved/, `$1${st.units.length} saved`)
+    .replace('data-arg="Mang Juan support replies within 5 minutes"', `data-arg="${NO_SUPPORT5}"`)
+    .replace('data-arg="Terms and privacy open in your browser"', `data-arg="${NO_TERMS5}"`)
+    .replace('data-arg="Language is English only in this prototype"', 'data-arg="English only for now"');
+  const welcomeLive = S['a-welcome'];
+  S['a-welcome'] = () => welcomeLive().replace('data-arg="Terms of Service open in your browser"', `data-arg="${NO_TERMS5}"`)
+    .replace('data-arg="Privacy Policy opens in your browser"', `data-arg="${NO_TERMS5}"`);
 
-  // Cancelled: this booking's reference and time, not the sample ones.
+  // Cancelled: this booking's reference and time, not the sample ones. Nothing is paid before the job,
+  // so nothing is refunded, whatever the payment method.
   const cancelledLive = S['a-cancelled'];
   S['a-cancelled'] = () => {
     const c = st.cx5 || { ref: 'MJ-', at: new Date() };
-    return cancelledLive().replace(/#MJ-8821/g, '#' + c.ref).replace(' • #GC-99412', '').replace('Today, 10:45 AM', fmtWhen5(c.at));
+    return cancelledLive().replace(/#MJ-8821/g, '#' + c.ref).replace(' • #GC-99412', '').replace('Today, 10:45 AM', fmtWhen5(c.at))
+      .replace('SERVICE CANCELED • FULL REFUND', 'SERVICE CANCELED • NO CHARGE').replace('>REFUNDED<', '>NOT CHARGED<')
+      .replace('Service Canceled • Refund &amp; Details', 'Service Canceled • Details').replace('<b>Payment &amp; Refund</b>', '<b>Payment</b>')
+      .replace(/<div><dt>Cancellation Fee<\/dt>[\s\S]*?<div><dt>Refund Method<\/dt><dd[^>]*>[^<]*<\/dd><\/div>/, '<div><dt>Charged</dt><dd class="b">₱0.00</dd></div>')
+      .replace('<dt>Original Total</dt>', '<dt>Price</dt>')
+      .replace(/<b>Wallet Protection:<\/b> No cancellation penalty was charged\.[^<]*(<mark>[^<]*<\/mark>[^<]*)?/, 'No cancellation fee was charged.')
+      .replace(/<p class="help">[\s\S]*?<\/button><\/section>/, '</section>');
   };
 
   // ---------- sheets ----------
+  // Not built yet (ICM open items): password reset, reports, support chat, terms, vouchers.
+  const NO_SUPPORT5 = "Support isn't in the app yet. For a job, message your Manong from Bookings.";
+  const NO_TERMS5 = "The terms and privacy policy aren't published yet.";
+  set5(SHEETS, 'forgot', () => `<h3>Forgot your password?</h3><p class="sub">Resetting a password in the app isn't available yet. Ask the Mang Juan team to reset it for you, then log in with the new one.</p>
+  <button class="btn primary" data-act="closeSheet">OK</button>`);
+  set5(SHEETS, 'report', () => `<h3>Report a problem</h3><p class="sub">Reports aren't in the app yet. For a problem with this job, tell your Manong in chat.</p>
+  <div class="stack">${st.live && st.live.aide ? '<button class="btn primary" data-act="sheet" data-arg="chat">Message your Manong</button>' : ''}<button class="btn secondary" data-act="closeSheet">Close</button></div>`);
+  set5(SHEETS, 'voucher', () => '<h3>Vouchers</h3><p class="sub">No vouchers yet.</p><button class="btn primary" data-act="closeSheet">OK</button>');
+  const crLive = SHEETS.cancelReportA, cfLive = SHEETS.cancelFindA;
+  set5(SHEETS, 'cancelReportA', (s) => crLive(s).replace('Free before Manong starts. GCash hold is released.', 'Free before Manong starts. Nothing is charged.'));
+  set5(SHEETS, 'cancelFindA', (s) => cfLive(s).replace(' and release your GCash hold', ''));
+  // Only booking updates exist, shown in the app while it's open (no phone notifications yet).
+  set5(SHEETS, 'notifSettings', () => `<h3>Notifications</h3><p class="sub">Shown in the app while it's open. Phone notifications aren't set up yet.</p>
+  <div class="opts"><div class="opt" style="cursor:default"><span class="grow"><b>Booking updates</b><small>Queue, on the way, started, done, and messages</small></span><button class="f4sw ${st.sw.book !== false ? 'on' : ''}" role="switch" aria-checked="${st.sw.book !== false}" aria-label="Booking updates" data-act="swF" data-arg="book"><i></i></button></div></div>
+  <button class="btn primary" data-act="closeSheet">Done</button>`);
   SHEETS.addressA = () => `<h3>Service address</h3><p class="sub">Where should Manong go?</p>
   <div class="opts">${st.units.length ? ADDRESSES.map((a, i) => `<div class="opt ${st.addrA === i ? 'on' : ''}" style="cursor:default"><button style="display:flex;gap:12px;align-items:center;flex:1;text-align:left" data-act="pickAddrA" data-arg="${i}">${ic('building')}<span class="grow"><b>${esc(a.t)}</b><small>${esc(a.s)}</small></span>${st.addrA === i ? ic('check') : ''}</button><button class="link" data-act="rmUnit5" data-arg="${esc(a.id)}" aria-label="Remove ${esc(a.short)}">${ic('x')}</button></div>`).join('') : '<p class="sub">No saved units yet.</p>'}</div>
   <div class="stack"><button class="btn primary" data-act="sheet" data-arg="unit5">Add a unit</button><button class="btn secondary" data-act="closeSheet">Close</button></div>`;
   const field5 = (model, label, ph, max) => `<label class="sub" style="display:block;margin:10px 0 4px">${label}</label><input class="sheetin" data-model="${model}" value="${esc(st[model] || '')}" placeholder="${ph}" maxlength="${max}" aria-label="${label}" />`;
+  const condoPick5 = () => {
+    const list = st.condos5 || [];
+    if (!list.length) return field5('u5b', 'Condo or building', 'Avida Towers Prime Taft', 100);
+    if (!list.includes(st.u5b)) st.u5b = list[0];
+    return `<label class="sub" style="display:block;margin:10px 0 4px" for="u5b">Condo or building</label><select id="u5b" class="sheetin" data-model="u5b" aria-label="Condo or building">${list.map((n) => `<option ${n === st.u5b ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+  <p class="sub" style="margin:4px 0 0">Mang Juan serves these buildings for now.</p>`;
+  };
   SHEETS.unit5 = () => `<h3>Add your condo unit</h3><p class="sub">So Manong knows where to go.</p><div id="unitForm">
-  ${field5('u5b', 'Condo or building', 'Avida Towers Prime Taft', 100)}${field5('u5n', 'Unit number', '12B', 20)}${field5('u5t', 'Tower (optional)', 'Tower 1', 40)}${field5('u5f', 'Floor (optional)', '12', 10)}
+  ${condoPick5()}${field5('u5n', 'Unit number', '12B', 20)}${field5('u5t', 'Tower (optional)', 'Tower 1', 40)}${field5('u5f', 'Floor (optional)', '12', 10)}
   ${field5('u5x', 'Notes for Manong (optional)', 'Gate 2, ask the guard', 200)}</div>
+  ${st.u5err ? `<p class="f5err2" role="alert" style="margin:10px 0 0">${esc(st.u5err)}</p>` : ''}
   <div class="stack" style="margin-top:14px"><button class="btn primary" data-act="saveUnit5" ${st.busy ? 'disabled' : ''}>Save unit</button><button class="btn secondary" data-act="closeSheet">Cancel</button></div>`;
   SHEETS.profile5 = () => `<h3>Edit profile</h3><div id="profileForm">${field5('p5n', 'Full name', 'Juan Dela Cruz', 100)}${field5('p5e', 'Email', 'name@email.com', 254)}${field5('p5m', 'Mobile number', '0917 123 4567', 20)}</div>
   <div class="stack" style="margin-top:14px"><button class="btn primary" data-act="saveProfile5" ${st.busy ? 'disabled' : ''}>Save</button><button class="btn secondary" data-act="closeSheet">Cancel</button></div>`;
 
   // ---------- actions ----------
+  // U15: the open booking's bill as text, line by line.
+  function receipt5() {
+    const b = st.live && st.live.booking, m = aideF(), ref = ref5(b && b.id), pay = (b && b.payment_method) || st.pay;
+    const lines = ['MANG JUAN E-RECEIPT', `Booking #${ref}`, `${tA().name}: ${peso(agreed5())}`, ...charges5().map((c) => `${c.label}: ${peso(c.amount)}`), `Total: ${peso(total5())}`,
+      `${paid5() ? 'Paid' : 'To pay'} by ${pay === 'gcash' ? 'GCash' : 'cash'}`, `Manong: ${m.name}`, ...(b && b.report ? [`Work done: ${b.report}`] : [])];
+    return { ref, lines };
+  }
+  // Booking updates stay on this booking's Manong: a tel: link, or chat when he has no number on file.
+  set5(ACT, 'call', () => {
+    const a = st.live && st.live.aide, n = a && String(a.phone || '').replace(/[^\d+]/g, '');
+    if (n) return void (location.href = `tel:${n}`);
+    toast(a ? `${first5(a.full_name)}'s number isn't on file. Message him in chat.` : 'You can call your Manong once he is booked.');
+  });
+  // U19: the same service again. The request goes to every Manong nearby: a booking can't ask for one
+  // Manong yet (ICM open item), so the toast doesn't promise him.
+  set5(ACT, 'rebookF', (i) => {
+    const p = st.past[+i];
+    if (!p) return;
+    st.sheet = null;
+    ACT.startA(p.cat);
+    if (TIERS_A[p.tier]) st.tierA = p.tier;
+    go('a-details');
+    toast(`Booking ${CATS[p.cat].name.toLowerCase()} again. Any Manong nearby can accept, ${p.manong.first} too if he's free.`);
+  });
   const ACT_LIVE = { confirmCancelA: ACT.confirmCancelA, cancelF: ACT.cancelF, find5: ACT.find5, startA: ACT.startA };
   const notCancellable5 = () => {
     if (!(st.live && WORKING_ST.includes(st.live.booking.status))) return false;
@@ -538,9 +684,21 @@ if (APP5) {
         sync5();
       }).catch(err5);
     },
+    // Several bookings can be open at once (marn, 2026-12-01): a new one only puts the open one
+    // away. It keeps running and stays in Bookings.
     startA(k) {
-      if (st.fb) return toast('You have an active booking. Open it from Bookings.');
+      if (st.fb) drop5();
       return ACT_LIVE.startA.call(ACT, k);
+    },
+    // Opens one of the resident's bookings from the Bookings tab.
+    open5(id) {
+      if (id === st.bid && st.fb) return ACT.openActiveF();
+      drop5();
+      st.bid = id;
+      refresh5().then(() => {
+        if (st.bid === id && st.fb) go(ROUTE_F[keyF(st.fb)], { reset: true });
+        st.stack = ['a-home', 'a-history'];
+      }).catch(err5);
     },
     takePhoto() {
       const up = phone.querySelector('input[data-upload="A"]');
@@ -552,7 +710,6 @@ if (APP5) {
         toast('Log in to book a Manong');
         return go('a-login');
       }
-      if (st.fb) return toast('You have an active booking. Open it from Bookings.');
       if (!addrA().id) {
         toast('Add your condo unit first');
         return sheet('unit5');
@@ -591,6 +748,14 @@ if (APP5) {
       st.cxReason5 = r != null && r >= 0 ? ['Plans changed', 'Fixed it myself', 'Booked the wrong time', 'Other'][r] : null;
       return ACT_LIVE.cancelF.call(ACT);
     },
+    // U16: rate later. The job moves to Past and stops holding up a new booking.
+    skipRate5() {
+      if (st.bid) skip5(st.bid);
+      drop5();
+      go('a-home', { reset: true, replace: true });
+      toast('Saved to Bookings, Past');
+      sync5();
+    },
     leaveFindF() {
       go('a-home', { reset: true, replace: true });
     },
@@ -619,17 +784,18 @@ if (APP5) {
       api5('POST', `/bookings/${b.id}/review`, { rating: st.stars, praise: st.praise.slice(0, 6), review: st.review, payment_method: st.pay }).then(() => {
         st.paid5 = total5();
         st.paidOk5 = paid5();
+        st.rc5 = receipt5(); // the thanks screen downloads it after the booking is let go
         drop5({ review: '', pickManong: st.pickManong }); // the thanks screen still names him
         go('a-thanks', { replace: true });
         sync5();
       }).catch(err5);
     },
     receipt() {
-      const b = st.live && st.live.booking, m = aideF();
-      const lines = ['MANG JUAN E-RECEIPT', `Booking #${ref5(b && b.id)}`, `${tA().name}: ${peso(agreed5())}`, ...charges5().map((c) => `${c.label}: ${peso(c.amount)}`), `Total: ${peso(total5())}`, `Paid via ${st.pay === 'gcash' ? 'GCash' : 'Cash'}`, `Manong: ${m.name}`];
+      const r = st.live ? receipt5() : st.rc5;
+      if (!r) return toast('Open the job from Bookings to get its receipt');
       const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/plain' }));
-      a.download = `mang-juan-receipt-${ref5(b && b.id)}.txt`;
+      a.href = URL.createObjectURL(new Blob([r.lines.join('\n') + '\n'], { type: 'text/plain' }));
+      a.download = `mang-juan-receipt-${r.ref}.txt`;
       a.click();
       URL.revokeObjectURL(a.href);
       toast('E-receipt downloaded');
@@ -648,14 +814,15 @@ if (APP5) {
       st.busy = true;
       render();
       api5('POST', '/me/units', body).then(({ unit }) => {
-        Object.assign(st, { busy: false, sheet: null, unit5: unit.id, u5b: '', u5n: '', u5t: '', u5f: '', u5x: '' });
+        Object.assign(st, { busy: false, sheet: null, unit5: unit.id, u5b: '', u5n: '', u5t: '', u5f: '', u5x: '', u5err: '' });
         toast('Unit saved');
         return sync5();
       }).catch((e) => {
         st.busy = false;
+        st.u5err = e && !e.offline && e.code !== 'UNAUTHENTICATED' ? (e.fields && Object.values(e.fields)[0]) || e.message : '';
         render();
         shake('#unitForm');
-        err5(e);
+        if (!st.u5err) err5(e);
       });
     },
     profile5() {
@@ -700,8 +867,18 @@ if (APP5) {
     },
   });
 
-  // No sample addresses before sign-in.
+  // No sample addresses before sign-in; a signed-in resident sees "Loading" until sync5 brings them.
   applyUnits([]);
+  if (token5()) ADDRESSES.splice(0, ADDRESSES.length, LOADING_UNIT);
+  // #24: the accredited condos, for the unit form's picker.
+  api5('GET', '/condos').then(({ condos }) => (st.condos5 = condos)).catch(() => {});
+  // #29: Escape closes a sheet, like tapping outside it.
+  addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && st.sheet) {
+      st.sheet = null;
+      render();
+    }
+  });
   // The catalogue is public, so guests see real services and prices too.
   api5('GET', '/categories').then(({ categories }) => {
     applyCatalog(categories);

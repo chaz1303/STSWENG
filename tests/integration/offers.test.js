@@ -200,15 +200,33 @@ describe('after a Manong is booked', () => {
     expect((await aide('/status', { aide_id: hal, status: S.COMPLETED }, 'patch')).status).toBe(
       409,
     );
+    // Billing needs a report of the work done (Team 2's A14; main requires it).
+    const noReport = await aide('/status', { aide_id: hal, status: S.BILLING }, 'patch');
+    expect(noReport.body.error.fields).toHaveProperty('report');
     expect(
-      (await aide('/status', { aide_id: hal, status: S.BILLING }, 'patch')).body.booking.status,
-    ).toBe(S.BILLING);
+      (
+        await aide(
+          '/status',
+          { aide_id: hal, status: S.BILLING, report: 'Replaced the P-trap and resealed it.' },
+          'patch',
+        )
+      ).body.booking,
+    ).toMatchObject({ status: S.BILLING, report: 'Replaced the P-trap and resealed it.' });
     const part = (await aide('/charges', { aide_id: hal, label: 'P-trap', amount: 180 })).body
       .charge;
-    expect(part).toEqual(expect.objectContaining({ label: 'P-trap', amount: 180 }));
-    expect(part).not.toHaveProperty('status');
+    expect(part).toEqual(
+      expect.objectContaining({ label: 'P-trap', amount: 180, status: 'approved' }),
+    );
     expect(part).not.toHaveProperty('aide_id');
     await aide('/charges', { aide_id: hal, label: 'Tape', amount: 35 });
+    // A charge logged by mistake is voided: off the bill, and only by the booked Manong.
+    const twice = (await aide('/charges', { aide_id: hal, label: 'Tape', amount: 35 })).body.charge;
+    expect((await aide(`/charges/${twice.id}/void`, { aide_id: arthur })).status).toBe(409);
+    expect((await aide(`/charges/${twice.id}/void`, { aide_id: hal })).body.charge.status).toBe(
+      'void',
+    );
+    expect((await aide(`/charges/${twice.id}/void`, { aide_id: hal })).status).toBe(409);
+    expect((await detail()).charges.map((c) => c.label)).toEqual(['P-trap', 'Tape']);
     // The resident no longer approves charges.
     expect(
       (
@@ -245,7 +263,7 @@ describe('after a Manong is booked', () => {
   it('lets only the booked Manong mark the finished job paid, once', async () => {
     expect((await aide('/paid', { aide_id: hal })).status).toBe(409); // not finished yet
     for (const status of ['In Progress', 'Billing'])
-      await aide('/status', { aide_id: hal, status }, 'patch');
+      await aide('/status', { aide_id: hal, status, report: 'Changed the washer.' }, 'patch');
     await aide('/charges', { aide_id: hal, label: 'Washer', amount: 30 });
     await aide('/status', { aide_id: hal, status: 'Completed' }, 'patch');
     expect((await detail()).booking.payment_status).toBeNull();
@@ -481,5 +499,124 @@ describe('mock aide: managing Manongs and condo accreditation (marn, 2026-11-19)
     expect(
       (await request(app).patch(`/api/mock-aide/aides/${arthur}`).set(mk).send({})).status,
     ).toBe(400);
+  });
+});
+
+describe("Team 2's aide stories in the mock aide (2026-12-01)", () => {
+  const mk = { 'X-Mock-Aide-Key': KEY };
+  const book = async (extra = {}) =>
+    (
+      await request(app)
+        .post('/api/bookings')
+        .set(as())
+        .send({ ...request1, ...extra })
+    ).body.booking;
+  const offer = (bookingId, aideId) =>
+    request(app)
+      .post(`/api/mock-aide/bookings/${bookingId}/offers`)
+      .set(mk)
+      .send({ aide_id: aideId });
+  const setHours = (aideId, body) =>
+    request(app).put(`/api/mock-aide/aides/${aideId}/availability`).set(mk).send(body);
+  const always = { on_demand: true, days: [0, 1, 2, 3, 4, 5, 6], from: '00:00', to: '24:00' };
+
+  it('A04/A19: an unavailable Manong gets no on-demand work', async () => {
+    expect((await setHours(hal, { on_demand: 'no' })).body.error.fields).toHaveProperty(
+      'on_demand',
+    );
+    expect((await setHours(hal, { ...always, from: '18:00', to: '08:00' })).status).toBe(400);
+    expect((await setHours(hal, { ...always, on_demand: false })).status).toBe(200);
+    const off = await offer(id, hal);
+    expect([off.status, off.body.error.code]).toEqual([409, 'UNAVAILABLE']);
+    const list = (await request(app).get('/api/mock-aide/aides').set(mk)).body.aides;
+    expect(list.find((a) => a.id === hal).availability.on_demand).toBe(false);
+    await setHours(hal, always);
+    expect((await offer(id, hal)).status).toBe(201);
+  });
+  it('A05: scheduled jobs only inside his working days and hours (Manila time)', async () => {
+    // Next Monday 10:00 Manila (02:00 UTC), three days ahead at least.
+    const d = new Date(Date.now() + 3 * 86400000);
+    d.setUTCDate(d.getUTCDate() + ((8 - d.getUTCDay()) % 7));
+    d.setUTCHours(2, 0, 0, 0);
+    const sched = await book({ booking_type: 'scheduled', scheduled_for: d.toISOString() });
+    await setHours(hal, { on_demand: true, days: [2, 3], from: '08:00', to: '17:00' });
+    const out = await offer(sched.id, hal);
+    expect([out.status, out.body.error.code]).toEqual([409, 'OUTSIDE_HOURS']);
+    await setHours(hal, { on_demand: true, days: [1], from: '08:00', to: '17:00' });
+    expect((await offer(sched.id, hal)).status).toBe(201);
+  });
+  it('A10: a booked job blocks his time, and he leaves queues that clash', async () => {
+    const second = await book({ problem: 'Bathroom tap drips' });
+    const first = (await offer(id, hal)).body.offer;
+    expect((await offer(second.id, hal)).status).toBe(201);
+    await request(app).post(`/api/bookings/${id}/offers/${first.id}/accept`).set(as());
+    // Booked on the first job now: his place in the second queue is withdrawn...
+    const queue = (await request(app).get(`/api/bookings/${second.id}`).set(as())).body.offers;
+    expect(queue.map((o) => o.status)).toEqual(['withdrawn']);
+    // ...and he can't join another on-demand job until this one is done.
+    const third = await book({ problem: 'Shower drain' });
+    const busy = await offer(third.id, hal);
+    expect([busy.status, busy.body.error.code]).toEqual([409, 'CLASH']);
+    expect((await offer(third.id, arthur)).status).toBe(201);
+  });
+  it('lets a resident keep several bookings open, each with its own queue count', async () => {
+    const second = await book({
+      problem: 'Bathroom tap drips',
+      booking_type: 'scheduled',
+      scheduled_for: new Date(Date.now() + 86400000).toISOString(),
+    });
+    expect((await offer(second.id, arthur)).status).toBe(201);
+    const list = (await request(app).get('/api/bookings').set(as())).body.bookings;
+    expect(list.map((b) => [b.id, b.open_offers, b.aide_messages])).toEqual([
+      [second.id, 1, 0],
+      [id, 0, 0],
+    ]);
+  });
+  it('closes chat once the job ends, and cancels a booked job that never started', async () => {
+    const { offer: o } = (await offer(id, hal)).body;
+    await request(app).post(`/api/bookings/${id}/offers/${o.id}/accept`).set(as());
+    // 13 hours later, nobody started it.
+    store.bookings.find((b) => b.id === id).created_at = new Date(
+      Date.now() - 13 * 3600000,
+    ).toISOString();
+    expect(await store.expireRequests(15, 12)).toBe(1);
+    expect((await detail()).booking).toMatchObject({
+      status: S.CANCELLED,
+      cancel_reason: 'Expired: the job never started',
+    });
+    const say = await request(app)
+      .post(`/api/bookings/${id}/messages`)
+      .set(as())
+      .send({ body: 'Hello?' });
+    expect([say.status, say.body.error.code]).toEqual([409, 'CHAT_CLOSED']);
+    expect((await aide('/messages', { aide_id: hal, body: 'Sorry' })).body.error.code).toBe(
+      'CHAT_CLOSED',
+    );
+  });
+  it('lists the condos a resident can save a unit in, without signing in', async () => {
+    expect((await request(app).get('/api/condos')).body.condos).toEqual([
+      'Avida Towers Prime Taft',
+    ]);
+  });
+  it('A08: he can leave a queue he joined before the resident picks', async () => {
+    const leave = (aideId) =>
+      request(app)
+        .post(`/api/mock-aide/bookings/${id}/offers/leave`)
+        .set(mk)
+        .send({ aide_id: aideId });
+    await offer(id, hal);
+    expect((await leave(hal)).status).toBe(204);
+    expect((await detail()).offers[0].status).toBe('withdrawn');
+    expect((await leave(hal)).body.error.code).toBe('NOT_QUEUED');
+  });
+  it('A17/A18: lists his jobs and queue entries with totals', async () => {
+    const { offer: o } = (await offer(id, hal)).body;
+    expect((await request(app).get(`/api/mock-aide/aides/${hal}/jobs`).set(mk)).body.jobs).toEqual([
+      expect.objectContaining({ id, offer_status: 'open', aide_id: null }),
+    ]);
+    await request(app).post(`/api/bookings/${id}/offers/${o.id}/accept`).set(as());
+    const [job] = (await request(app).get(`/api/mock-aide/aides/${hal}/jobs`).set(mk)).body.jobs;
+    expect(job).toMatchObject({ id, aide_id: hal, status: S.ACCEPTED, total_amount: 500 });
+    expect((await request(app).get('/api/mock-aide/aides/nope/jobs').set(mk)).status).toBe(404);
   });
 });

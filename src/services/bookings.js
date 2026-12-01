@@ -13,6 +13,13 @@ export const canCancel = (status) => CANCELLABLE.includes(status);
 // A request nobody is booked for ends as Declined (marn, 2026-12-01): on-demand after this many
 // minutes, scheduled once its start time passes.
 export const REQUEST_EXPIRY_MINUTES = 15;
+// A booked job that never started is cancelled this many hours after its time (on-demand: after it
+// was requested). Placeholder rule (marn, 2026-12-01): the PDF gives booked jobs no expiry.
+export const STALE_JOB_HOURS = 12;
+// How far ahead a job can be scheduled. The app offers 12 days.
+export const MAX_DAYS_AHEAD = 30;
+// Chat is for a live job: closed once it is cancelled, declined or completed.
+export const CHAT_CLOSED = [S.CANCELLED, S.DECLINED, S.COMPLETED];
 // Photos a resident can add to one request (U04).
 export const MAX_REQUEST_PHOTOS = 3;
 
@@ -37,6 +44,8 @@ export function validateBooking(body, now = new Date()) {
     const t = typeof b.scheduled_for === 'string' ? new Date(b.scheduled_for) : null;
     if (!t || Number.isNaN(t.getTime()) || t <= now)
       fields.scheduled_for = 'Pick a date and time in the future.';
+    else if (t - now > MAX_DAYS_AHEAD * 86400000)
+      fields.scheduled_for = `Pick a time within the next ${MAX_DAYS_AHEAD} days.`;
     else scheduled_for = t.toISOString();
   } else if (b.scheduled_for != null) {
     fields.scheduled_for = 'On-demand bookings have no scheduled time.';

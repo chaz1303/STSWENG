@@ -182,7 +182,7 @@ describe('bookings', () => {
       category: 'cleaning',
       service_type: 'STANDARD',
       booking_type: 'scheduled',
-      scheduled_for: '2099-01-01T02:30:00Z',
+      scheduled_for: new Date(Date.now() + 3 * 86400000).toISOString(),
       price_offer: 1200,
     });
     expect(sched.body.booking.status).toBe(S.PENDING_CONFIRMATION);
@@ -197,7 +197,7 @@ describe('bookings', () => {
       await book(token, {
         ...plumbing,
         booking_type: 'scheduled',
-        scheduled_for: '2099-01-01T02:30:00Z',
+        scheduled_for: new Date(Date.now() + 3 * 86400000).toISOString(),
       })
     ).body.booking.id;
     const row = (id) => store.bookings.find((b) => b.id === id);

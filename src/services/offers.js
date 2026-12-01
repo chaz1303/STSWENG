@@ -20,9 +20,54 @@ export function validateOffer(body) {
   return result(fields, { aide_id: b.aide_id });
 }
 
-// A Manong accepts only his own services, and only in a condo he is accredited at.
-// Returns null when he may join the queue, else the problem.
-export function checkOffer(aide, booking) {
+// How long a job blocks a Manong's time (Team 2's A10). "1+ hours" (MAJOR) is taken as two hours.
+// shortcut: a fixed block per service type; use real end times once jobs record them.
+export const BLOCK_MINUTES = { CHECKUP: 15, STANDARD: 60, MAJOR: 120 };
+// API statuses of a job the Manong holds (On the way and Arrived show as Accepted or Confirmed).
+export const HELD = ['Accepted', 'Confirmed', 'In Progress', 'Billing'];
+const MANILA = 8 * 60; // UTC+8, no daylight saving
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+// [start, end] in ms. An on-demand job runs from now; a scheduled one from its time.
+function slot(b, now) {
+  const start =
+    b.booking_type === 'scheduled' && b.scheduled_for ? Date.parse(b.scheduled_for) : now;
+  return [start, start + (BLOCK_MINUTES[b.service_type] ?? 60) * 60000];
+}
+// Whether two jobs' times overlap.
+export function clashes(a, b, now = Date.now()) {
+  const [s1, e1] = slot(a, now);
+  const [s2, e2] = slot(b, now);
+  return s1 < e2 && s2 < e1;
+}
+const hhmm = (s) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
+
+// Team 2's A04, A05, A19: on-demand on/off, and the days and hours (Manila time) he takes
+// scheduled jobs. The default takes anything, so testing works before anyone sets hours.
+export const DEFAULT_AVAILABILITY = Object.freeze({
+  on_demand: true,
+  days: [0, 1, 2, 3, 4, 5, 6],
+  from: '00:00',
+  to: '24:00',
+});
+export function describeHours(a) {
+  return `${a.days.map((d) => DAY_NAMES[d]).join(', ') || 'no days'} ${a.from}–${a.to}`;
+}
+function withinHours(a, [start, end]) {
+  const local = start / 60000 + MANILA;
+  const day = Math.floor(local / 1440) % 7; // 1970-01-01 was a Thursday
+  const from = ((local % 1440) + 1440) % 1440;
+  return (
+    a.days.includes((day + 4) % 7) &&
+    from >= hhmm(a.from) &&
+    from + (end - start) / 60000 <= hhmm(a.to)
+  );
+}
+
+// Whether the Manong may join this request's queue. Returns null, or { code, message }.
+// Checks, in order: his services, his condo accreditation, then (when given) his availability
+// and the jobs he already holds (Team 2's A03, A04, A05, A10, A19).
+export function checkOffer(aide, booking, { availability, jobs = [], now = Date.now() } = {}) {
   if (!aide.categories.includes(booking.category))
     return { code: 'NOT_YOUR_SERVICE', message: `${booking.category} isn't one of your services.` };
   if (!aide.condos.includes(booking.condo_id))
@@ -30,7 +75,47 @@ export function checkOffer(aide, booking) {
       code: 'NOT_ACCREDITED',
       message: `You aren't accredited at ${booking.condo_name}.`,
     };
+  const want = slot(booking, now);
+  if (availability) {
+    if (booking.booking_type !== 'scheduled' && !availability.on_demand)
+      return { code: 'UNAVAILABLE', message: "You're set as unavailable for on-demand work." };
+    if (booking.booking_type === 'scheduled' && !withinHours(availability, want))
+      return {
+        code: 'OUTSIDE_HOURS',
+        message: `That's outside your working hours (${describeHours(availability)}).`,
+      };
+  }
+  const clash = jobs.find(
+    (j) => j.id !== booking.id && HELD.includes(j.status) && clashes(j, booking, now),
+  );
+  if (clash)
+    return {
+      code: 'CLASH',
+      message: `That clashes with your ${clash.booking_type} job ${clash.code ?? clash.id} (${clash.status}).`,
+    };
   return null;
+}
+
+// The days (0 = Sunday) and HH:MM range a Manong takes scheduled jobs, and on-demand on/off.
+export function validateAvailability(body) {
+  const b = body ?? {};
+  const fields = {};
+  const time = (v, max) => typeof v === 'string' && /^\d\d:\d\d$/.test(v) && hhmm(v) <= max;
+  if (typeof b.on_demand !== 'boolean') fields.on_demand = 'Use true or false.';
+  const days = Array.isArray(b.days) ? [...new Set(b.days)] : null;
+  if (!days || days.some((d) => !Number.isInteger(d) || d < 0 || d > 6))
+    fields.days = 'Pick days from 0 (Sunday) to 6 (Saturday).';
+  if (!time(b.from, 1439) || !time(b.to, 1440) || hhmm(b.from) >= hhmm(b.to ?? '00:00'))
+    fields.hours = 'Use HH:MM, with "from" before "to" (24:00 for midnight).';
+  return result(fields, { on_demand: b.on_demand, days: days?.sort(), from: b.from, to: b.to });
+}
+
+// Team 2's A14: what the Manong did, required before billing (main's usr_bookings.report, max 500).
+export function validateReport(body) {
+  const report = str(body?.report);
+  return !report || report.length > 500
+    ? { fields: { report: 'Describe the work you did, up to 500 characters.' } }
+    : { value: { report } };
 }
 
 // Mock aide: add a Manong, or (partial) change his services, accredited condos or active flag.

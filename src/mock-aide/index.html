@@ -116,7 +116,8 @@
       }
       select,
       input[type='number'],
-      input[type='text'] {
+      input[type='text'],
+      textarea {
         font: inherit;
         padding: 7px 9px;
         border-radius: 8px;
@@ -213,7 +214,9 @@
         <select id="aide" aria-label="Acting as which Manong"></select
       ></label>
       <label><input type="checkbox" id="open" checked /> Open only</label>
-      <label><input type="checkbox" id="mine" /> My services only</label>
+      <label title="His services, condos and availability, plus jobs he holds or is queued for"
+        ><input type="checkbox" id="mine" /> Matching me only</label
+      >
       <label title="Testing only: start a scheduled job before its date"
         ><input type="checkbox" id="bypass" /> Bypass the date</label
       >
@@ -222,6 +225,18 @@
     </header>
     <main>
       <p id="msg" role="status" aria-live="polite"></p>
+      <details>
+        <summary>My availability</summary>
+        <p class="muted">
+          Whether he takes on-demand requests now, and the days and hours he takes scheduled jobs.
+          Kept by the server until it restarts (main has no table for it yet).
+        </p>
+        <div id="avail"></div>
+      </details>
+      <details open>
+        <summary>My jobs and earnings</summary>
+        <div id="jobs"></div>
+      </details>
       <details>
         <summary>Manage Manongs</summary>
         <p class="muted">

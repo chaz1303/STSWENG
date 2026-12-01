@@ -133,3 +133,21 @@ describe('canCancel', () => {
     expect(canCancel(S.CONFIRMED)).toBe(true);
   });
 });
+
+describe('scheduling limit', () => {
+  it('takes a time up to 30 days ahead', async () => {
+    const { validateBooking } = await import('../../src/services/bookings.js');
+    const base = {
+      category: 'plumbing',
+      service_type: 'STANDARD',
+      booking_type: 'scheduled',
+      unit_id: '00000000-0000-4000-8000-000000000001',
+    };
+    const now = new Date('2026-12-01T00:00:00Z');
+    const at = (days) => new Date(now.getTime() + days * 86400000).toISOString();
+    expect(validateBooking({ ...base, scheduled_for: at(30) }, now).value).toBeTruthy();
+    expect(validateBooking({ ...base, scheduled_for: at(31) }, now).fields.scheduled_for).toMatch(
+      /30 days/,
+    );
+  });
+});

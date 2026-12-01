@@ -499,7 +499,7 @@ function status3(onDemand) {
   const m = b.manong;
   // Flow 2's shared timeline promises an arrival time for on-demand; Flow 3 never does.
   const tl = b.status === 'pending'
-    ? tl3([['Pending confirmation', 'Sent Oct 20, 4:12 PM', 'cur3'], ['Confirmed', `Waiting for ${m.first} to confirm`, ''], ['In progress', `Starts ${DAY_LONG[b.day]} at ${b.time}`, ''], ['Completed', 'You review charges and pay', '']])
+    ? tl3([['Pending confirmation', 'Sent Oct 20, 4:12 PM', 'cur3'], ['Confirmed', `Waiting for ${m.first} to confirm`, ''], ['In progress', `Starts ${DAY_LONG[b.day]} at ${b.time}`, ''], ['Completed', 'You check the bill and pay', '']])
     : timeline(b).replace(', arriving in about 25 min', ", we'll tell you when he heads out");
   return `${statusBar()}${head3(`Booking ${b.id}`, 0, 'home')}<div class="scroll pad" style="padding-top:20px">
     <div class="ticket"><div class="sec head f3-headcol" style="padding-top:18px"><div style="min-width:0"><div style="font-size:18px;font-weight:700">${svcName(b)}</div>
@@ -517,7 +517,7 @@ const tl3 = (steps) => `<div class="tl">${steps.map(([t, s, c]) => `<div class="
 function inprog3(b) {
   const m = b.manong;
   const steps = [['Confirmed', 'Oct 20, 4:15 PM', 'done'], [`${m.first} arrived`, `10:28 AM, at ${st.addrs[b.addr]?.short || 'your place'}`, 'done'],
-    ['In progress', `Fixing the ${b.problem.toLowerCase()}`, 'cur3'], ['Completed', 'You review charges and pay', '']];
+    ['In progress', `Fixing the ${b.problem.toLowerCase()}`, 'cur3'], ['Completed', 'You check the bill and pay', '']];
   return `${statusBar()}${head3(`Booking ${b.id}`, 0, 'home')}<div class="scroll pad" style="padding-top:20px">
     <div class="ticket"><div class="sec head f3-headcol" style="padding-top:18px"><div><div style="font-size:18px;font-weight:700">${svcName(b)}</div><div style="font-size:13px;color:var(--slate);margin-top:2px">Started 10:32 AM</div></div>${ring3('inprogress')}</div>
       <div class="tear"></div><div class="sec">${tl3(steps)}</div>
@@ -534,7 +534,7 @@ function onway3(b) {
   const tower = where?.short.split(', ').pop() || 'your place';
   const top = st.sheetTop || SHEET_PEEK;
   const steps = [['Pending confirmation', 'Oct 20, 4:12 PM', 'done'], ['Confirmed', `${m.first} confirmed at 4:15 PM`, 'done'],
-    ['On the way', `${m.first} is heading to ${tower}`, 'cur3'], ['In progress', `Starts once ${m.first} arrives`, ''], ['Completed', 'You review charges and pay', '']];
+    ['On the way', `${m.first} is heading to ${tower}`, 'cur3'], ['In progress', `Starts once ${m.first} arrives`, ''], ['Completed', 'You check the bill and pay', '']];
   return `${statusBar()}${head3(`Booking ${b.id}`, 0, 'home')}
   <div class="mapfull f3-onmap" aria-label="Map: ${m.first} is 6 km away">
     <svg width="375" height="440" style="position:absolute;inset:0" aria-hidden="true"><path d="M300 170 C 285 220, 270 240, 250 280 S 210 350, 190 375" stroke="#111" stroke-width="4" fill="none" stroke-linecap="round"/></svg>
@@ -1610,7 +1610,7 @@ AFTER['a-found'] = () => {
 
 const f4Steps = (b) => {
   const m = b.m, conf = b.status === 'confirmed';
-  return [['Pending confirmation', 'Request sent Oct 20, 4:12 PM'], ['Confirmed', conf ? `${m.first} confirmed at 4:15 PM` : `Waiting for ${m.first}`], ['In progress', `Starts ${DAY_LONG[b.day]}, Oct ${b.day} at ${b.time}`], ['Completed', 'You review charges and pay']];
+  return [['Pending confirmation', 'Request sent Oct 20, 4:12 PM'], ['Confirmed', conf ? `${m.first} confirmed at 4:15 PM` : `Waiting for ${m.first}`], ['In progress', `Starts ${DAY_LONG[b.day]}, Oct ${b.day} at ${b.time}`], ['Completed', 'You check the bill and pay']];
 };
 const f4Rows = (b) => `<div class="lrow">${avF(b.m, 50)}<div style="flex:1"><div style="display:flex;gap:8px;align-items:center"><b style="font-size:17px">${b.m.name}</b><span class="verified">${ic('badge')}Verified</span></div><div style="font-size:12px;color:#555">${b.m.skills} • ${b.m.rating}★ (${b.m.jobs} jobs)</div></div></div>
   <div class="kv" style="margin-top:14px"><div><span>Service</span><span>${TIERS_A[b.tier].name}</span></div><div><span>Duration</span><span>${FD[b.tier]}</span></div><div><span>When</span><span>${whenF(b)}</span></div><div><span>Location</span><span>${addrA().short}</span></div><div><span>Estimate</span><span>${peso(TIERS_A[b.tier].price - voucherOff())}</span></div></div>`;
@@ -1661,12 +1661,12 @@ SHEETS.job = (...a) => { const h = baseJobSheet(...a); return isF() ? h.replace(
 const baseHist = S['a-history'], baseAcct = S['a-account'], baseMsgs = S['a-messages'];
 const dateOf = (p) => (p.title.match(/on (.*)$/) || [, ''])[1];
 const baseHome4 = S['a-home'];
-const pushN = (t, act = 'a-home') => st.nF.unshift({ g: 'Today', t, time: 'Now', unread: true, act });
+const pushN = (t, act = 'a-home') => st.sw.book !== false && st.nF.unshift({ g: 'Today', t, time: new Date().toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' }), unread: true, act });
 const SVC4 = { cleaning: 'Home and deep cleaning', plumbing: 'Leaks, clogs, fixtures and electrical', locks: 'Lockouts, rekeying, new locks', moving: 'Studio to 2BR, crew and van included' };
 S['a-home'] = () => {
   if (!isF()) return baseHome4();
   const q = st.search.trim().toLowerCase(), p = st.past[0], a = addrA();
-  const list = OLD_TILES.filter(([, l]) => !q || l.toLowerCase().includes(q));
+  const list = OLD_TILES.filter(([k, l]) => !q || `${l} ${SVC4[k] || ''} ${((CATS[k] || {}).symptoms || []).join(' ')}`.toLowerCase().includes(q));
   const unread = st.nF.some((n) => n.unread);
   const ICO4 = { cleaning: 'sparkle', plumbing: 'wrench', locks: 'lock', moving: 'truck' };
   const svc = ([k, l]) => `<button class="f4svc" data-act="startA" data-arg="${k}">${ic(ICO4[k] || 'wrench', 'f4sico')}<span class="grow"><b>${l}</b><small>${SVC4[k]}</small></span><span class="f4from"><small>from</small><b>${peso(CAT3[k] ? CAT3[k].tiers.q.price : 250)}</b></span>${ic('chevR')}</button>`;
@@ -1846,6 +1846,11 @@ Object.assign(ACT, {
   },
   swF(k) {
     st.sw[k] = !st.sw[k];
+    try {
+      localStorage.setItem('mj_notif_sw', JSON.stringify(st.sw));
+    } catch {
+      /* private mode: kept for this visit only */
+    }
     render();
   },
   readAllF() {

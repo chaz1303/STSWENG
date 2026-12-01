@@ -87,12 +87,12 @@ S['a-welcome'] = () => (!is5() ? welcome4() : `<div class="f5auth">${statusBar(t
   <div class="f5head"><h2 data-anim="headline">Your trusted handyman,<br /><u>always on call.</u></h2>
     <p>Book certified Filipino technicians for aircon,<br />electrical, plumbing &amp; urgent home fixes in<br />minutes.</p></div>
   <i class="f5glow"></i>
-  <div data-anim="deck">${heroCard5('c1', 'ic-aircon', 'Aircon Cleaning', '<em class="g">Available in 30m</em>')}
-  ${heroCard5('c2', 'ic-electrical', 'Electrical &amp; Wiring', 'From ₱350')}
-  ${heroCard5('c3', 'ic-plumbing', 'Plumbing &amp; Leaks <i></i>', '<em class="a">★ 4.9 (12k+ reviews)</em>')}</div>
+  <div data-anim="deck">${heroCard5('c1', 'ic-aircon', 'Aircon &amp; Unit Cleaning', '<em class="g">Now or scheduled</em>')}
+  ${heroCard5('c2', 'ic-electrical', 'Electrical &amp; Wiring', `From ${peso(CAT3.electrical ? CAT3.electrical.tiers.q.price : 300)}`)}
+  ${heroCard5('c3', 'ic-plumbing', 'Plumbing &amp; Leaks <i></i>', '<em class="a">Leaks, clogs &amp; fixtures</em>')}</div>
   <span class="f5top">TOP RATED PROS</span>
   <span class="f5pill p1"><span>⚡</span>Vetted Kuya Pros</span><span class="f5pill p3">${i5('ic-clock')}Same-day Arrival</span><span class="f5pill p2"><span>🛡️</span>Upfront Rates</span>
-  <p class="f5proof">${i5('ic-star')}Trusted by <b>50,000+ Pinoy households</b></p>
+  <p class="f5proof">${i5('ic-star')}Manongs <b>accredited by your condo</b></p>
   <div class="f5wfoot"><button class="f5start" data-act="go" data-arg="a-phone"><span>Get Started</span><i>${i5('ic-arrow')}</i></button>
     <button class="f5have" data-act="go" data-arg="a-login">I already have an account</button>
     <button class="f5guest" data-act="guest5">Explore services as Guest</button>
@@ -101,9 +101,9 @@ S['a-welcome'] = () => (!is5() ? welcome4() : `<div class="f5auth">${statusBar(t
 S['a-login'] = () => (!is5() ? login4() : `<div class="f5auth">${statusBar(true)}
   <img class="f5logo" style="top:50px;left:28px" src="${F5}manong-logo.png" alt="manong" />
   <div class="f5form" id="loginForm">
-    <label for="f5mob">Mobile Number</label>
-    <div class="f5in"><button class="f5cc" data-act="toast" data-arg="Only Philippine (+63) numbers for now" aria-label="Country code +63">+63${i5('ic-caret')}</button>
-      <input id="f5mob" data-model="loginId" inputmode="numeric" maxlength="12" value="${esc(st.loginId)}" placeholder="9xx xxx xxxx" autocomplete="tel-national" /></div>
+    <label for="f5mob">Mobile Number or Email</label>
+    <div class="f5in"><button class="f5cc" data-act="toast" data-arg="Mobile numbers are Philippine (+63) only for now" aria-label="Country code +63">+63${i5('ic-caret')}</button>
+      <input id="f5mob" data-model="loginId" maxlength="254" value="${esc(st.loginId)}" placeholder="9xx xxx xxxx or name@email.com" autocomplete="username" /></div>
     <label for="f5pw" style="margin-top:16px">Password</label>
     <div class="f5in pw"><input id="f5pw" data-model="loginPw" type="${st.showPw ? 'text' : 'password'}" value="${esc(st.loginPw)}" placeholder="Password" autocomplete="current-password" />
       <button data-act="togglePw" aria-label="${st.showPw ? 'Hide' : 'Show'} password">${st.showPw ? ic('eye') : i5('ic-eye-off')}</button></div>
@@ -123,7 +123,7 @@ S['a-phone'] = () => {
   <div class="f5ccbox">${i5('cc-box', 'bg')}${i5('flag-ph', 'flag')}<span>+63</span></div>
   <div class="f5num" id="phoneField"><input id="f5ph" data-model="phoneNum" data-rerender type="tel" inputmode="numeric" maxlength="10" value="${esc(n)}" placeholder="910 123 4567" autocomplete="tel-national" aria-label="Phone number" />${n ? `<button data-act="clearPh5" aria-label="Clear number">${i5('ic-clear')}</button>` : ''}</div>
   ${st.authErr ? `<p class="f5err" role="alert">${esc(st.authErr)}</p>` : ''}
-  <p class="f5sms">Send me a verification code through <b>SMS</b></p>
+  <p class="f5sms">Your Manong uses this number to reach you.</p>
   <button class="f5next ${n ? '' : 'off'}" data-act="sendCode5">Next</button></div>${homeBar}`;
 };
 S['a-otp'] = () => `<div class="f5auth f5otp">${statusBar(true)}${otpHead5('')}
@@ -140,7 +140,7 @@ S['a-signup'] = () => `<div class="f5auth f5otp">${statusBar(true)}${otpHead5('L
     <label for="f5re">Email</label><input id="f5re" data-model="regEmail" type="email" value="${esc(st.regEmail)}" placeholder="name@email.com" autocomplete="email" />
     <label for="f5rp">Password</label><input id="f5rp" data-model="regPw" type="password" value="${esc(st.regPw)}" placeholder="8+ characters, A-Z, 0-9, symbol" autocomplete="new-password" />
     ${st.authErr ? `<p class="f5err" style="position:static;margin:10px 0 0" role="alert">${esc(st.authErr)}</p>` : ''}</div>
-  <p class="f5sms" style="top:428px">Mobile number <b>+63 ${fmtPh5(st.phoneNum)}</b> verified</p>
+  <p class="f5sms" style="top:428px">Mobile number <b>+63 ${fmtPh5(st.phoneNum)}</b></p>
   <button class="f5next" data-act="register5" ${st.busy ? 'disabled' : ''}>${st.busy ? 'Creating…' : 'Create account'}</button></div>${homeBar}`;
 
 // ---------- booking ----------
@@ -163,7 +163,7 @@ const map5 = (cls = '') => `<div class="f5map ${cls}"><img class="m" src="${F5}m
   <span class="mpin"><span>${i5('ic-pin-person')}</span></span><span class="tag">${i5('ic-pin-red')}${esc(place5())}</span></div>`;
 const when5 = () => (st.when === 'now' ? 'Now • Today, Oct 20' : `${DAY_LONG[st.day]}, Oct ${st.day} • ${st.time}`);
 const scope5 = () => (st.cat === 'plumbing' && st.tierA === 'quick' ? 'Includes diagnostic inspection, pipe check<br />&amp; leak localization' : `Includes ${esc(tA().desc.charAt(0).toLowerCase() + tA().desc.slice(1))}`);
-const offer5 = () => st.offer ?? priceA() + 50;
+const offer5 = () => st.offer ?? priceA();
 S['a-confirm'] = () => {
   const base = priceA(), o = offer5(), g = st.pay === 'gcash';
   const chip = (v) => `<button class="${o === v ? 'on' : ''}" data-act="offer5" data-arg="=${v}" aria-pressed="${o === v}">${peso(v)}</button>`;
@@ -176,7 +176,7 @@ S['a-confirm'] = () => {
       <hr /><div class="row top"><span class="ic">${i5('ic-where')}</span><div class="grow"><small>Where</small><b>${esc(addrA().short)}</b>${addrA().notes ? `<span class="gate">${i5('ic-shield')}${esc(addrA().notes)}</span>` : ''}</div><button class="ed" data-act="sheet" data-arg="addressA" aria-label="Edit address details">${i5('ic-pencil')}</button></div>
     </section>
     <section class="f5card f5fare">
-      <div class="hd"><div><small>Your price offer</small><p>Fixed base price: ${peso(base)}</p></div><span class="rate">${i5('ic-bolt')}${o <= base ? 'Cheapest Rate' : o < base + 100 ? 'Cheapest Rate' : 'Fast Match'}</span></div>
+      <div class="hd"><div><small>Your price offer</small><p>Fixed base price: ${peso(base)}</p></div><span class="rate">${i5('ic-bolt')}${o <= base ? 'Base Rate' : `${peso(o - base)} over base`}</span></div>
       <div class="step"><button data-act="offer5" data-arg="-10" aria-label="Decrease offer" ${o <= base ? 'disabled' : ''}>${i5('ic-minus')}</button>
         <div><b>${peso(o)}</b><small>${st.cat === 'plumbing' && st.tierA === 'quick' ? 'Inspection &amp; diagnostic only' : `${tA().unit}${tA().plus ? ' • parts quoted first' : ''}`}</small></div>
         <button data-act="offer5" data-arg="10" aria-label="Increase offer">${i5('ic-plus')}</button></div>
@@ -262,7 +262,7 @@ SHEETS.when5 = () => {
   const now = st.when === 'now', sl = slotsF(st.day);
   const slot = (t) => `<button class="f4time ${st.time === t ? 'on' : ''}" ${t === FULL_TIME ? 'disabled' : `data-act="time" data-arg="${t}" aria-pressed="${st.time === t}"`}>${t}</button>`;
   return `<h3>When do you need Manong?</h3><div class="tips" style="margin:12px 0 0"><button class="${now ? 'on' : ''}" data-act="when" data-arg="now">Now</button><button class="${now ? '' : 'on'}" data-act="when" data-arg="schedule">Schedule</button></div>
-  ${now ? '<p class="sub" style="margin-top:12px">Fastest option. The closest free Manong heads over once you accept his offer.</p>'
+  ${now ? '<p class="sub" style="margin-top:12px">Fastest option. Manongs nearby who accept join a queue, and the one you pick heads over.</p>'
     : `<div class="f4mon">October 2026</div><div class="f4dates">${DAYS_F.map(([d, n]) => `<button class="f4date ${st.day === n ? 'on' : ''}" data-act="dayF" data-arg="${n}" aria-pressed="${st.day === n}"><small>${d.toUpperCase()}</small><b>${n}</b></button>`).join('')}</div>
       <div class="f4times" style="margin-top:12px">${sl.map(slot).join('')}</div><p class="f4sum">${DAY_LONG[st.day]}, Oct ${st.day} at <b>${st.time}</b></p>`}
   <button class="btn primary" style="margin-top:14px" data-act="closeSheet">Done</button>`;
@@ -297,10 +297,6 @@ Object.assign(ACT, {
     toast('Browsing as guest. Log in to book.');
   },
   startA(k) {
-    if (is5() && st.guest) {
-      toast('Log in to book a Manong');
-      return go('a-login');
-    }
     if (is5() && !st.fb) {
       setCat5(k);
       Object.assign(st, { tierA: 'quick', symptomsA: [], photosA: [], descA: '', notesA: '', offer: null, inc: 50, f5no: [] });
@@ -309,8 +305,11 @@ Object.assign(ACT, {
   },
   loginA() {
     if (!is5()) return act4.loginA.call(ACT);
-    const n = digits5(st.loginId).replace(/^(63|0)(?=9\d{9}$)/, '');
-    st.authErr = !/^9\d{9}$/.test(n) ? 'Enter a 10-digit mobile number starting with 9.' : !st.loginPw ? 'Enter your password.' : '';
+    const id = st.loginId.trim(), email = id.includes('@');
+    const n = digits5(id).replace(/^(63|0)(?=9\d{9}$)/, '');
+    st.authErr = email ? (!/^\S+@\S+\.\S+$/.test(id) ? 'Enter a valid email address.' : '')
+      : !/^9\d{9}$/.test(n) ? 'Enter your email, or a 10-digit mobile number starting with 9.' : '';
+    st.authErr ||= !st.loginPw ? 'Enter your password.' : '';
     if (st.authErr) {
       render();
       return shake('#loginForm');
@@ -318,7 +317,7 @@ Object.assign(ACT, {
     st.guest = false;
     st.busy = true;
     render();
-    api5('POST', '/auth/login', { mobile_number: '+63' + n, password: st.loginPw }).then(({ token, resident }) => {
+    api5('POST', '/auth/login', { ...(email ? { email: id } : { mobile_number: '+63' + n }), password: st.loginPw }).then(({ token, resident }) => {
       saveToken5(token);
       Object.assign(st, { user: resident, api: true, busy: false });
       go('a-home', { reset: true, replace: true });
@@ -347,10 +346,8 @@ Object.assign(ACT, {
       render();
       return shake('#phoneField');
     }
-    st.otp = '';
-    st.f5exp = 120;
-    go('a-otp');
-    toast('Code sent. Any 6 digits work in this prototype.');
+    st.authErr = '';
+    go('a-signup');
   },
   resend5() {
     st.otp = '';
@@ -384,9 +381,13 @@ Object.assign(ACT, {
     };
     st.busy = true;
     render();
-    api5('POST', '/auth/register', { full_name: st.regName, email: st.regEmail, mobile_number: '+63' + mob, password: pw }).then(() => {
-      st.busy = false;
-      done();
+    api5('POST', '/auth/register', { full_name: st.regName, email: st.regEmail, mobile_number: '+63' + mob, password: pw }).then(({ token, resident }) => {
+      saveToken5(token);
+      Object.assign(st, { user: resident, api: true, busy: false, guest: false, regPw: '' });
+      st.stack = [];
+      go('a-home', { reset: true, replace: true });
+      toast(`Welcome, ${String(resident.full_name).split(' ')[0]}! Add your condo unit to book.`);
+      sync5();
     }).catch((e) => {
       st.busy = false;
       if (e.offline) return offline5(done);
@@ -400,7 +401,7 @@ Object.assign(ACT, {
       toast('Add a description or tap a symptom');
       return shake('#descCard');
     }
-    st.offer ??= priceA() + 50;
+    st.offer ??= priceA();
     go('a-confirm');
   },
   offer5(a) {
@@ -493,10 +494,11 @@ Object.assign(ACT, {
   notice5() {
     const c = st.cancelled;
     if (!c) return toast('Nothing to download');
-    const t = ['MANG JUAN CANCELLATION NOTICE', 'Booking #MJ-8821', `${c.tier} (${c.cat})`, `Original total: ${peso(c.total)}.00`, 'Cancellation fee: ₱0.00 (waived)', `Reason: ${c.reason}`, `Manong: ${c.m.name}`].join('\n') + '\n';
+    const ref = (st.cx5 && st.cx5.ref) || 'MJ-8821';
+    const t = ['MANG JUAN CANCELLATION NOTICE', `Booking #${ref}`, `${c.tier} (${c.cat})`, `Price: ${peso(c.total)}.00`, 'Charged: ₱0.00', `Reason: ${c.reason}`, `Manong: ${c.m.name}`].join('\n') + '\n';
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([t], { type: 'text/plain' }));
-    a.download = 'mang-juan-cancellation-MJ-8821.txt';
+    a.download = `mang-juan-cancellation-${ref}.txt`;
     a.click();
     URL.revokeObjectURL(a.href);
     toast('Cancellation notice downloaded');
@@ -608,12 +610,16 @@ function sync5() {
 }
 // Bookings tab: requests saved on the server, with their contract status. Statuses only move when the
 // aide side (Team 2) updates them, so a request stays "Requested" here while the prototype simulates the visit.
-const CHIP5 = { Requested: 'pending', 'Pending Confirmation': 'pending', Accepted: 'confirmed', Confirmed: 'confirmed', 'In Progress': 'onway', Completed: 'paid', Declined: 'declined', Cancelled: 'declined' };
+const CHIP5 = { Requested: 'pending', 'Pending Confirmation': 'pending', Accepted: 'confirmed', Confirmed: 'confirmed', 'In Progress': 'onway', Billing: 'onway', Completed: 'paid', Declined: 'declined', Cancelled: 'declined' };
 const OPEN5 = ['Requested', 'Pending Confirmation', 'Accepted', 'Confirmed'];
+// Active tab: anything not closed. A finished job stays active until it is rated (or skipped).
+const up5 = (b) => !['Declined', 'Cancelled'].includes(b.status) && !(b.status === 'Completed' && b.reviewed_at);
 const srvRow5 = (b) => {
   const c = Object.hasOwn(CATS, b.category) ? CATS[b.category] : null;
   const when = b.scheduled_for ? new Date(b.scheduled_for).toLocaleString('en-PH', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'On-demand';
-  return `<div class="listrow f5srow">${ic(c ? c.icon : 'wrench')}<div class="grow"><b>${esc(c ? c.name : b.category)}, ${esc(SVC_LABEL5[b.service_type] || b.service_type)}</b><small>${esc(when)}${b.price_offer != null ? ` • ${peso(b.price_offer)}` : ''}</small>
+  // A resident can have several bookings open; tapping one opens its tracking (ACT.open5 in live.js).
+  const open = up5(b) && ACT.open5 ? ` data-act="open5" data-arg="${esc(b.id)}" role="button" tabindex="0" style="cursor:pointer"` : '';
+  return `<div class="listrow f5srow">${ic(c ? c.icon : 'wrench')}<div class="grow"${open}><b>${esc(c ? c.name : b.category)}, ${esc(SVC_LABEL5[b.service_type] || b.service_type)}</b><small>${esc(when)}${b.price_offer != null ? ` • ${peso(b.price_offer)}` : ''}</small>
     <span style="display:block;margin-top:6px"><span class="f4chip ${CHIP5[b.status] || 'pending'}">${esc(b.status)}</span></span></div>
     ${OPEN5.includes(b.status) ? `<button class="f5cxl" data-act="sheet" data-arg="cancelSrv5" data-arg2="${esc(b.id)}">Cancel</button>` : ''}</div>`;
 };
@@ -623,9 +629,10 @@ const hist5 = S['a-history'], acct5 = S['a-account'], thanks5 = S['a-thanks'];
 S['a-history'] = () => {
   const h = hist5();
   if (!is5() || !st.srv || !st.srv.length) return h;
-  const up = st.bkTabF === 'up', rows = st.srv.filter((b) => OPEN5.includes(b.status) === up);
+  const up = st.bkTabF === 'up', rows = st.srv.filter((b) => up5(b) === up);
   if (!rows.length) return h;
-  return h.replace('<div class="scroll" style="padding:8px 16px 20px">', `<div class="scroll" style="padding:8px 16px 20px"><div class="f5srv"><h3 class="f4cap" style="margin:6px 4px 8px">${up ? 'Your requests' : 'Closed requests'}</h3><div class="list">${rows.map(srvRow5).join('')}</div></div>`);
+  // Rows replace the "Nothing booked yet" card, which would contradict them.
+  return h.replace(/<div class="f4empty">[\s\S]*?<\/button><\/div>/, '').replace('<div class="scroll" style="padding:8px 16px 20px">', `<div class="scroll" style="padding:8px 16px 20px"><div class="f5srv"><h3 class="f4cap" style="margin:6px 4px 8px">${up ? (st.fb ? 'Your other bookings' : 'Your bookings') : 'Closed requests'}</h3><div class="list">${rows.map(srvRow5).join('')}</div></div>`);
 };
 // The signed-in resident's details replace the sample profile.
 const me5 = (h) => {

@@ -19,19 +19,19 @@ const CARDS = [
     title: 'Aircon Cleaning',
     icon: `<img src="${F5}ic-aircon.svg" alt="" />`,
     bg: '#eff6ff',
-    lines: ['Available in 30m', 'Cleaning & check-ups', 'Vetted Kuya Pros'],
+    lines: ['Now or scheduled', 'Cleaning & check-ups', 'Vetted Kuya Pros'],
   },
   {
     title: 'Electrical & Wiring',
     icon: `<img src="${F5}ic-electrical.svg" alt="" />`,
     bg: '#fffbeb',
-    lines: ['From ₱350', 'Outlets, switches & breakers', 'Upfront Rates'],
+    lines: ['From ₱300', 'Outlets, switches & breakers', 'Upfront Rates'],
   },
   {
     title: 'Plumbing & Leaks',
     icon: `<img src="${F5}ic-plumbing.svg" alt="" />`,
     bg: '#ecfeff',
-    lines: ['★ 4.9 (12k+ reviews)', 'Leaks, drains & toilets', 'Same-day Arrival'],
+    lines: ['Leaks, drains & toilets', 'Clogs & fixtures', 'Same-day Arrival'],
   },
   {
     title: 'Moving',

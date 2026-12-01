@@ -3,6 +3,10 @@
 // the job), get notified of new requests for your services, then for the job you win: on the way / arrived, chat (text or
 // photos), start, billing (log extra charges after the job), finish, or back out. Finishing needs no approval from the resident. Refreshes every 4 seconds without losing what you are typing.
 // "Manage Manongs" adds test Manongs and sets their services, accredited condos and active flag.
+// Follows Team 2's aide stories where they touch the resident: availability for on-demand work and
+// working hours (A04, A05, A19), pass or leave a queue (A08), no double booking (A10), a report of
+// the work before billing (A14), void a mistaken charge (A13), the bill before finishing (A16), his
+// jobs and earnings (A17, A18), and notifications (A20).
 const $ = (id) => document.getElementById(id);
 const esc = (v) =>
   String(v ?? '').replace(
@@ -20,6 +24,9 @@ let catalog = {};
 let aides = [];
 let condos = [];
 let last = [];
+let jobs = []; // the acting Manong's jobs and queue entries (A17, A18)
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const HELD = ['Accepted', 'Confirmed', 'In Progress', 'Billing'];
 
 const store = {
   get: (k) => {
@@ -38,6 +45,24 @@ const store = {
   },
 };
 const me = () => aides.find((a) => a.id === $('aide').value && a.is_active);
+// Requests he passed on (A08): hidden for him only, kept in this browser.
+const passedKey = () => `mj_mock_passed:${$('aide').value}`;
+const passed = () => new Set(JSON.parse(store.get(passedKey()) || '[]'));
+function setPassed(id, on) {
+  const p = passed();
+  if (on) p.add(id);
+  else p.delete(id);
+  store.set(passedKey(), JSON.stringify([...p]));
+}
+// Whether this open request is for him: his service, a condo he is accredited at, not passed on,
+// and (on demand) while he is available. The server also checks his hours and clashing jobs.
+const forMe = (b, aide) =>
+  OPEN.includes(b.status) &&
+  !b.aide_id &&
+  aide.categories.includes(b.category) &&
+  aide.condos.includes(b.condo_id) &&
+  !passed().has(b.id) &&
+  (b.booking_type === 'scheduled' || aide.availability?.on_demand !== false);
 
 // The mock aide password (MOCK_AIDE_KEY on the server), kept for this browser tab only.
 let key = (() => {
@@ -98,12 +123,16 @@ function controls(b, aide) {
     // Only your own services and accredited condos (the server checks too). Accepting joins the queue
     // at the resident's price; the resident picks one Manong from it.
     const answer = mineOffer
-      ? `<p>You're <b>#${queuePos(b, mineOffer)}</b> in the queue (${esc(mineOffer.status)}). The resident picks who to book.</p>`
-      : !aide.categories.includes(b.category)
-        ? `<p class="muted">Not one of your services (${esc(aide.categories.join(', '))}).</p>`
-        : !aide.condos.includes(b.condo_id)
-          ? `<p class="muted">You aren't accredited at ${esc(b.condo_name)}.</p>`
-          : `<div class="row">${btn('offer', `Accept job (${peso(asked)} minimum)`)}</div>`;
+      ? `<p>You're <b>#${queuePos(b, mineOffer)}</b> in the queue (${esc(mineOffer.status)}). The resident picks who to book.</p>${mineOffer.status === 'open' ? `<div class="row">${btn('leave', 'Leave the queue', 'warn')}</div>` : ''}`
+      : passed().has(b.id)
+        ? `<p class="muted">You passed on this request. ${btn('unpass', 'Undo', '')}</p>`
+        : !aide.categories.includes(b.category)
+          ? `<p class="muted">Not one of your services (${esc(aide.categories.join(', '))}).</p>`
+          : !aide.condos.includes(b.condo_id)
+            ? `<p class="muted">You aren't accredited at ${esc(b.condo_name)}.</p>`
+            : b.booking_type !== 'scheduled' && aide.availability?.on_demand === false
+              ? '<p class="muted">You\'re unavailable for on-demand work (see My availability).</p>'
+              : `<div class="row">${btn('offer', `Accept job (${peso(asked)} minimum)`)}${btn('pass', 'Decline (pass)', '')}</div>`;
     return `${answer}<div class="row">${btn('decline', 'Close: nobody can take it', 'warn')}</div>`;
   }
   if (b.aide_id && b.aide_id !== aide.id)
@@ -117,9 +146,17 @@ function controls(b, aide) {
   if (b.status === 'In Progress' || b.status === 'Billing')
     h += `<div class="row"><input type="text" class="grow" maxlength="80" data-key="${b.id}:label" placeholder="Part or material" aria-label="Charge item" />
       <input type="number" min="1" data-key="${b.id}:amount" placeholder="₱" aria-label="Charge amount in pesos" />${btn('charge', 'Add charge', '')}</div>`;
+  // A14: a report of the work is required before billing; the resident gets it as the job's record.
   if (b.status === 'In Progress')
-    h += `<div class="row">${btn('bill', 'Work done: go to billing')}</div>`;
-  if (b.status === 'Billing') h += `<div class="row">${btn('done', 'Finish job')}</div>`;
+    h += `<div class="row"><textarea class="grow" rows="2" maxlength="500" data-key="${b.id}:report" placeholder="What you did (required, shown to the resident)" aria-label="Work report"></textarea></div>
+      <div class="row">${btn('bill', 'Work done: go to billing')}</div>`;
+  // A16: the bill he is about to finish with.
+  if (b.status === 'Billing') {
+    const extra = b.charges.filter((c) => c.status === 'approved');
+    const sum = extra.reduce((a, c) => a + c.amount, 0);
+    h += `<h3>Bill</h3><dl><dt>Service</dt><dd>${peso(b.agreed_price)}</dd><dt>Extra charges</dt><dd>${peso(sum)} (${extra.length})</dd><dt>Total</dt><dd><b>${peso((b.agreed_price ?? 0) + sum)}</b></dd></dl>
+      <div class="row">${btn('done', 'Finish job')}</div>`;
+  }
   // Once he has the money (cash or GCash, as the resident chose), the resident's app shows Paid.
   if (b.status === 'Completed')
     h +=
@@ -162,9 +199,15 @@ function card(b, aide) {
         )
         .join('')}</ol>`
     : '';
+  // Voided charges stay listed, struck out; the booked Manong can void one until the job is finished.
+  const canVoid = aide && b.aide_id === aide.id && ['In Progress', 'Billing'].includes(b.status);
   const charges = b.charges.length
     ? `<h3>Extra charges</h3><ul>${b.charges
-        .map((c) => `<li>${esc(c.label)}: ${peso(c.amount)}</li>`)
+        .map((c) =>
+          c.status === 'void'
+            ? `<li><s>${esc(c.label)}: ${peso(c.amount)}</s> <span class="muted">(void)</span></li>`
+            : `<li>${esc(c.label)}: ${peso(c.amount)} ${canVoid ? btn('void', 'Void', 'warn', `data-charge="${esc(c.id)}"`) : ''}</li>`,
+        )
         .join('')}</ul>`
     : '';
   // Photos the resident added to the request (U04), as short-lived signed links.
@@ -208,6 +251,7 @@ function card(b, aide) {
       <dt>Their offer</dt><dd>${peso(b.price_offer)}</dd>
       ${b.agreed_price != null ? `<dt>Agreed</dt><dd><b>${peso(b.agreed_price)}</b> with ${esc(b.aide?.full_name)}</dd>` : ''}
       ${b.total_amount != null ? `<dt>Total</dt><dd>${peso(b.total_amount)} <small class="muted">agreed + extra charges</small></dd>` : ''}
+      ${b.report ? `<dt>Work report</dt><dd>${esc(b.report)}</dd>` : ''}
       ${b.started_at ? `<dt>Started</dt><dd>${esc(at(b.started_at))}</dd>` : ''}
       ${b.completed_at ? `<dt>Finished</dt><dd>${esc(at(b.completed_at))}</dd>` : ''}
       ${b.status === 'Completed' ? `<dt>Payment</dt><dd>${b.payment_status === 'paid' ? 'Paid' : 'Not paid yet'}</dd>` : ''}
@@ -229,9 +273,7 @@ function render() {
     );
   if ($('mine').checked && aide)
     shown = shown.filter(
-      (b) =>
-        (aide.categories.includes(b.category) && aide.condos.includes(b.condo_id)) ||
-        b.aide_id === aide.id,
+      (b) => forMe(b, aide) || b.aide_id === aide.id || b.offers.some((o) => o.aide_id === aide.id),
     );
   $('list').innerHTML = shown.map((b) => card(b, aide)).join('') || '<p>No bookings.</p>';
   document.querySelectorAll('[data-key]').forEach((el) => {
@@ -240,7 +282,82 @@ function render() {
   if (focus) document.querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus();
   const chat = document.querySelectorAll('.chat');
   chat.forEach((c) => (c.scrollTop = c.scrollHeight));
+  renderJobs();
 }
+
+// A17, A18: what he has coming up, waits on, and has earned.
+const when = (j) => (j.scheduled_for ? at(j.scheduled_for) : `now (asked ${at(j.created_at)})`);
+const label = (j) =>
+  `${esc(j.code ?? '')} · ${esc(catalog[j.category]?.name ?? j.category)} · ${esc(j.condo_name)}`;
+function renderJobs() {
+  const aide = me();
+  if (!aide) return ($('jobs').innerHTML = '<p class="muted">Pick who you are acting as.</p>');
+  const mineNow = jobs.filter((j) => j.aide_id === aide.id);
+  const time = (j) => Date.parse(j.scheduled_for ?? j.created_at);
+  const upcoming = mineNow.filter((j) => HELD.includes(j.status)).sort((a, b) => time(a) - time(b));
+  const waiting = jobs.filter((j) => j.offer_status === 'open' && !j.aide_id);
+  const done = mineNow.filter((j) => j.status === 'Completed');
+  const total = (list) => list.reduce((a, j) => a + (j.total_amount ?? 0), 0);
+  const paid = done.filter((j) => j.payment_status === 'paid');
+  const li = (j, extra = '') =>
+    `<li>${label(j)} · ${esc(when(j))} · <b>${esc(j.status)}</b>${extra}</li>`;
+  $('jobs').innerHTML = `
+    <h3>Upcoming and active (${upcoming.length})</h3>
+    ${upcoming.length ? `<ol class="history">${upcoming.map((j) => li(j)).join('')}</ol>` : '<p class="muted">Nothing booked.</p>'}
+    <h3>Waiting in a queue (${waiting.length})</h3>
+    ${waiting.length ? `<ol class="history">${waiting.map((j) => li(j)).join('')}</ol>` : '<p class="muted">None.</p>'}
+    <h3>Completed (${done.length})</h3>
+    <dl><dt>Billed</dt><dd><b>${peso(total(done))}</b></dd><dt>Paid</dt><dd>${peso(total(paid))}</dd><dt>Not paid yet</dt><dd>${peso(total(done) - total(paid))}</dd></dl>
+    <p class="muted">Gross: the admin side takes its commission when it pays out.</p>
+    ${
+      done.length
+        ? `<ol class="history">${done
+            .slice(0, 10)
+            .map((j) =>
+              li(
+                j,
+                ` · ${peso(j.total_amount)} ${j.payment_status === 'paid' ? '✓ paid' : '(unpaid)'}`,
+              ),
+            )
+            .join('')}</ol>`
+        : ''
+    }`;
+}
+
+// A04, A05, A19: on-demand on/off and the days and hours he takes scheduled jobs.
+function renderAvailability() {
+  const a = me()?.availability;
+  if (!a) return ($('avail').innerHTML = '');
+  $('avail').innerHTML = `<form id="availForm">
+    <div class="row"><label class="chk"><input type="checkbox" name="on_demand" ${a.on_demand ? 'checked' : ''} /> Available for on-demand requests now</label></div>
+    <div class="row"><span class="muted">Scheduled jobs on</span> ${DAYS.map((d, i) => `<label class="chk"><input type="checkbox" name="days" value="${i}" ${a.days.includes(i) ? 'checked' : ''} /> ${d}</label>`).join('')}</div>
+    <div class="row"><span class="muted">from</span> <input type="text" name="from" value="${esc(a.from)}" size="5" aria-label="From (HH:MM)" />
+      <span class="muted">to</span> <input type="text" name="to" value="${esc(a.to)}" size="5" aria-label="To (HH:MM, 24:00 for midnight)" />
+      <span class="muted">Manila time</span> <button type="submit" class="go">Save availability</button></div>
+  </form>`;
+}
+$('avail').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const form = e.target;
+  const body = {
+    on_demand: form.on_demand.checked,
+    days: [...form.querySelectorAll('input[name="days"]:checked')].map((x) => Number(x.value)),
+    from: form.from.value.trim(),
+    to: form.to.value.trim(),
+  };
+  try {
+    const { availability } = await api(
+      'PUT',
+      `/mock-aide/aides/${$('aide').value}/availability`,
+      body,
+    );
+    me().availability = availability;
+    say('Availability saved.');
+    render();
+  } catch (err) {
+    say(err.message);
+  }
+});
 
 // Messages stay readable: action results clear after 8 seconds; a failed refresh (wrong password,
 // offline) stays until a refresh works again.
@@ -255,35 +372,60 @@ function say(text, keep = false) {
 
 // Queue position: offers come back oldest first, so the first to accept is #1.
 const queuePos = (b, o) => b.offers.indexOf(o) + 1;
-// "Notification" for the acting Manong: an open request for his services at a condo he is accredited
-// at that he hasn't accepted yet. New ones since the last refresh get a banner; the tab title counts them.
+// A20 "notifications" for the acting Manong, as a banner (the tab title counts waiting requests):
+// new requests for him, being booked, a resident cancelling his job or request, and a scheduled job
+// starting within the hour. Each fires once per Manong; the first load after switching is silent.
 const seen = new Set();
+const before = new Map(); // `aide:booking` -> status and Manong at the last refresh
+const name = (b) => `${catalog[b.category]?.name ?? b.category} at ${b.condo_name}`;
 function notify() {
   const aide = me();
-  const waiting = aide
-    ? last.filter(
-        (b) =>
-          OPEN.includes(b.status) &&
-          !b.aide_id &&
-          aide.categories.includes(b.category) &&
-          aide.condos.includes(b.condo_id) &&
-          !b.offers.some((o) => o.aide_id === aide.id),
-      )
-    : [];
+  if (!aide) return (document.title = 'Mock Aide');
+  const waiting = last.filter(
+    (b) => forMe(b, aide) && !b.offers.some((o) => o.aide_id === aide.id),
+  );
   document.title = waiting.length ? `(${waiting.length}) Mock Aide` : 'Mock Aide';
-  const fresh = waiting.filter((b) => !seen.has(`${aide.id}:${b.id}`));
-  fresh.forEach((b) => seen.add(`${aide.id}:${b.id}`));
+  const k = (b) => `${aide.id}:${b.id}`;
+  const first = !seen.has(aide.id);
+  seen.add(aide.id);
+  const once = (tag, b) =>
+    seen.has(`${tag}:${k(b)}`) ? false : (seen.add(`${tag}:${k(b)}`), !first);
+  const news = [];
+  const fresh = waiting.filter((b) => once('new', b));
   if (fresh.length)
-    say(
-      `🔔 New request${fresh.length > 1 ? 's' : ''} for ${aide.full_name}: ${fresh
-        .map((b) => `${catalog[b.category]?.name ?? b.category} at ${b.condo_name}`)
-        .join(', ')}. Accept to join the queue.`,
-    );
+    news.push(`New request${fresh.length > 1 ? 's' : ''}: ${fresh.map(name).join(', ')}.`);
+  for (const b of last) {
+    const was = before.get(k(b));
+    before.set(k(b), { status: b.status, aide_id: b.aide_id });
+    const mine = b.aide_id === aide.id;
+    const queued = b.offers.some((o) => o.aide_id === aide.id);
+    if (mine && was && was.aide_id !== aide.id && once('booked', b))
+      news.push(`You're booked: ${name(b)} for ${b.resident_name}.`);
+    if (
+      b.status === 'Cancelled' &&
+      was &&
+      was.status !== 'Cancelled' &&
+      (mine || queued) &&
+      once('cancel', b)
+    )
+      news.push(
+        `Cancelled by the resident: ${name(b)}${b.cancel_reason ? ` (${b.cancel_reason})` : ''}.`,
+      );
+    const soon = b.scheduled_for && Date.parse(b.scheduled_for) - Date.now();
+    if (mine && b.status === 'Confirmed' && soon > 0 && soon <= 3600000 && once('soon', b))
+      news.push(`Starts in ${Math.round(soon / 60000)} min: ${name(b)}.`);
+  }
+  if (news.length) say(`🔔 ${aide.full_name}: ${news.join(' ')}`);
 }
 
 async function load() {
   try {
-    last = (await api('GET', '/mock-aide/bookings')).bookings;
+    const [list, mine] = await Promise.all([
+      api('GET', '/mock-aide/bookings'),
+      $('aide').value ? api('GET', `/mock-aide/aides/${$('aide').value}/jobs`) : { jobs: [] },
+    ]);
+    last = list.bookings;
+    jobs = mine.jobs;
     render();
     notify();
     if (sticky) say('');
@@ -308,7 +450,12 @@ const ACTIONS = {
     `/mock-aide/bookings/${id}/status`,
     { status: 'In Progress', bypass_date: $('bypass').checked },
   ],
-  bill: (id) => ['PATCH', `/mock-aide/bookings/${id}/status`, { status: 'Billing' }],
+  bill: (id) => [
+    'PATCH',
+    `/mock-aide/bookings/${id}/status`,
+    { status: 'Billing', report: val(id, 'report')?.value ?? '' },
+  ],
+  leave: (id) => ['POST', `/mock-aide/bookings/${id}/offers/leave`, {}],
   done: (id) => ['PATCH', `/mock-aide/bookings/${id}/status`, { status: 'Completed' }],
   withdraw: (id) => ['POST', `/mock-aide/bookings/${id}/withdraw`, {}],
   paid: (id) => ['POST', `/mock-aide/bookings/${id}/paid`, {}],
@@ -323,7 +470,7 @@ const ACTIONS = {
     { body: val(id, 'chat')?.value ?? '' },
   ],
 };
-const CLEAR = { charge: ['label', 'amount'], send: ['chat'], way: ['eta'] };
+const CLEAR = { charge: ['label', 'amount'], send: ['chat'], way: ['eta'], bill: ['report'] };
 
 // Phone photos are bigger than the 2 MB the server takes: send a JPEG of at most 1600 px instead.
 async function shrink(file) {
@@ -359,12 +506,24 @@ async function act(btnEl) {
     }
     return load();
   }
+  if (name === 'pass' || name === 'unpass') {
+    setPassed(id, name === 'pass');
+    return render();
+  }
   if (
     name === 'withdraw' &&
     !confirm('Back out of this job? The resident goes back to finding a Manong.')
   )
     return;
-  const [method, path, body] = ACTIONS[name](id);
+  if (name === 'done') {
+    const b = last.find((x) => x.id === id);
+    const sum = b.charges.filter((c) => c.status === 'approved').reduce((a, c) => a + c.amount, 0);
+    if (!confirm(`Finish the job with a total of ${peso((b.agreed_price ?? 0) + sum)}?`)) return;
+  }
+  const [method, path, body] =
+    name === 'void'
+      ? ['POST', `/mock-aide/bookings/${id}/charges/${btnEl.dataset.charge}/void`, {}]
+      : ACTIONS[name](id);
   btnEl.disabled = true;
   try {
     await api(method, path, { ...body, aide_id: $('aide').value });
@@ -411,8 +570,10 @@ $('open').addEventListener('change', render);
 $('mine').addEventListener('change', render);
 $('aide').addEventListener('change', () => {
   store.set('mj_mock_aide', $('aide').value);
+  jobs = [];
+  renderAvailability();
   render();
-  notify();
+  load();
 });
 
 // ---------- Manage Manongs ----------
@@ -474,6 +635,7 @@ $('manageList').addEventListener('submit', async (e) => {
     aides = (await api('GET', '/mock-aide/aides')).aides;
     fillPicker();
     renderManage();
+    renderAvailability();
     render();
     say(`${id ? 'Saved' : 'Added'} ${aide.full_name}.`);
   } catch (err) {
@@ -490,6 +652,7 @@ const start = () =>
     api('GET', '/mock-aide/aides').then((r) => {
       aides = r.aides;
       fillPicker();
+      renderAvailability();
     }),
     api('GET', '/mock-aide/condos').then((r) => {
       condos = r.condos;
