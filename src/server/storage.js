@@ -10,7 +10,8 @@ export function supabaseStorage({
   key = process.env.SUPABASE_SECRET_KEY,
 } = {}) {
   if (!url || !key) return null;
-  const base = `${url.replace(/\/+$/, '')}/storage/v1`;
+  // The origin only, so a pasted API URL like https://<ref>.supabase.co/rest/v1/ still works.
+  const base = `${new URL(url).origin}/storage/v1`;
   // Legacy service_role keys are JWTs and go in Authorization too; new sb_secret_ keys only in apikey.
   const auth = { apikey: key, ...(key.startsWith('eyJ') && { Authorization: `Bearer ${key}` }) };
   // shortcut: grows with every photo ever shown until the server restarts; fine for a test project.

@@ -30,9 +30,12 @@ const MANONGS = [
   ['Roy', 'Harper', ['Moving'], 4.7, 133],
 ];
 
+// `node --env-file=.env db/seed.js --enzo`: only the debug account, for main (shared with Team 2),
+// where the stand-in Manongs must not be added to their aide tables.
+const enzoOnly = process.argv.includes('--enzo');
 const db = getDb();
 try {
-  for (const [first, last, services, rating, jobs] of MANONGS) {
+  for (const [first, last, services, rating, jobs] of enzoOnly ? [] : MANONGS) {
     // Keyed on the name; a Manong who already exists is left as he is.
     // shortcut: main's aide_aides requires a birthdate; the stand-ins get a placeholder.
     const {
@@ -57,9 +60,9 @@ try {
       [aide.id],
     );
   }
-  console.log(`Ready: ${MANONGS.length} Manongs`);
+  if (!enzoOnly) console.log(`Ready: ${MANONGS.length} Manongs`);
 
-  for (const r of RESIDENTS) {
+  for (const r of enzoOnly ? RESIDENTS.filter((x) => x.full_name === 'Enzo Santos') : RESIDENTS) {
     const { value, fields } = validateRegister({ ...r, password: process.env.DEMO_PASSWORD });
     if (fields) {
       console.error(`Set a valid DEMO_PASSWORD in .env first.`, fields);
