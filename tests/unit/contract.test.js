@@ -27,12 +27,14 @@ describe('shared contract (userStories.pdf p.2)', () => {
       [ON_DEMAND]: {
         Requested: ['Accepted', 'Declined', 'Cancelled'],
         Accepted: ['In Progress'],
-        'In Progress': ['Completed'],
+        'In Progress': ['Billing'],
+        Billing: ['Completed'],
       },
       [SCHEDULED]: {
         'Pending Confirmation': ['Confirmed', 'Declined'],
         Confirmed: ['In Progress', 'Cancelled'],
-        'In Progress': ['Completed'],
+        'In Progress': ['Billing'],
+        Billing: ['Completed'],
       },
     });
   });

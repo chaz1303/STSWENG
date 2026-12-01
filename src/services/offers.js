@@ -8,20 +8,71 @@ const result = (fields, value) => (Object.keys(fields).length ? { fields } : { v
 export const PAYMENT_METHODS = ['gcash', 'cash'];
 export const AIDE_STATUSES = ['on_the_way', 'arrived'];
 
-// A Manong's answer: no price (or the resident's price) takes the offer, any other price counters it.
+// A Manong accepts a request and joins its queue (marn, 2026-11-30). There is no negotiation before
+// the job: he takes the resident's price, which is the minimum payment; the rest is settled after the
+// service through extra charges. So an offer carries no price of its own.
 export function validateOffer(body) {
   const b = body ?? {};
   const fields = {};
   if (typeof b.aide_id !== 'string' || !b.aide_id) fields.aide_id = 'Choose which Manong you are.';
-  const price = b.price ?? null;
-  if (price !== null && !peso(price, 0, 1e6)) fields.price = 'Enter a whole peso amount.';
-  return result(fields, { aide_id: b.aide_id, price });
+  if (b.price != null)
+    fields.price = "There are no counter offers: Manongs accept at the resident's price.";
+  return result(fields, { aide_id: b.aide_id });
 }
 
-// marn, 2026-11-14: a Manong offers only on his own services, and never below the resident's price
-// (taking it, or countering higher). 2026-11-19: and only in a condo he is accredited at.
-// Returns null when the offer is allowed, else the problem.
-export function checkOffer(aide, booking, price) {
+// How long a job blocks a Manong's time (Team 2's A10). "1+ hours" (MAJOR) is taken as two hours.
+// shortcut: a fixed block per service type; use real end times once jobs record them.
+export const BLOCK_MINUTES = { CHECKUP: 15, STANDARD: 60, MAJOR: 120 };
+// API statuses of a job the Manong holds (On the way and Arrived show as Accepted or Confirmed).
+export const HELD = ['Accepted', 'Confirmed', 'In Progress', 'Billing'];
+const MANILA = 8 * 60; // UTC+8, no daylight saving
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+// [start, end] in ms. An on-demand job runs from now; a scheduled one from its time.
+function slot(b, now) {
+  const start =
+    b.booking_type === 'scheduled' && b.scheduled_for ? Date.parse(b.scheduled_for) : now;
+  return [start, start + (BLOCK_MINUTES[b.service_type] ?? 60) * 60000];
+}
+// Whether two jobs' times overlap.
+export function clashes(a, b, now = Date.now()) {
+  const [s1, e1] = slot(a, now);
+  const [s2, e2] = slot(b, now);
+  return s1 < e2 && s2 < e1;
+}
+const hhmm = (s) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
+
+// Team 2's A04, A05, A19: on-demand on/off, and the days and hours (Manila time) he takes
+// scheduled jobs. The default takes anything, so testing works before anyone sets hours.
+export const DEFAULT_AVAILABILITY = Object.freeze({
+  on_demand: true,
+  days: [0, 1, 2, 3, 4, 5, 6],
+  from: '00:00',
+  to: '24:00',
+});
+export function describeHours(a) {
+  return `${a.days.map((d) => DAY_NAMES[d]).join(', ') || 'no days'} ${a.from}–${a.to}`;
+}
+function withinHours(a, [start, end]) {
+  const local = start / 60000 + MANILA;
+  const day = Math.floor(local / 1440) % 7; // 1970-01-01 was a Thursday
+  const from = ((local % 1440) + 1440) % 1440;
+  const until = from + (end - start) / 60000;
+  if (!a.days.includes((day + 4) % 7) || from < hhmm(a.from)) return false;
+  if (until <= hhmm(a.to)) return true;
+  // A job running past midnight fits only when he works to 24:00 and from 00:00 the next day.
+  return (
+    hhmm(a.to) === 1440 &&
+    hhmm(a.from) === 0 &&
+    a.days.includes((day + 5) % 7) &&
+    until - 1440 <= 1440
+  );
+}
+
+// Whether the Manong may join this request's queue. Returns null, or { code, message }.
+// Checks, in order: his services, his condo accreditation, then (when given) his availability
+// and the jobs he already holds (Team 2's A03, A04, A05, A10, A19).
+export function checkOffer(aide, booking, { availability, jobs = [], now = Date.now() } = {}) {
   if (!aide.categories.includes(booking.category))
     return { code: 'NOT_YOUR_SERVICE', message: `${booking.category} isn't one of your services.` };
   if (!aide.condos.includes(booking.condo_id))
@@ -29,10 +80,47 @@ export function checkOffer(aide, booking, price) {
       code: 'NOT_ACCREDITED',
       message: `You aren't accredited at ${booking.condo_name}.`,
     };
-  const asked = booking.price_offer ?? booking.base_price;
-  if (asked != null && price < asked)
-    return { field: `Offer at least ₱${asked}, the resident's price.` };
+  const want = slot(booking, now);
+  if (availability) {
+    if (booking.booking_type !== 'scheduled' && !availability.on_demand)
+      return { code: 'UNAVAILABLE', message: "You're set as unavailable for on-demand work." };
+    if (booking.booking_type === 'scheduled' && !withinHours(availability, want))
+      return {
+        code: 'OUTSIDE_HOURS',
+        message: `That's outside your working hours (${describeHours(availability)}).`,
+      };
+  }
+  const clash = jobs.find(
+    (j) => j.id !== booking.id && HELD.includes(j.status) && clashes(j, booking, now),
+  );
+  if (clash)
+    return {
+      code: 'CLASH',
+      message: `That clashes with your ${clash.booking_type} job ${clash.code ?? clash.id} (${clash.status}).`,
+    };
   return null;
+}
+
+// The days (0 = Sunday) and HH:MM range a Manong takes scheduled jobs, and on-demand on/off.
+export function validateAvailability(body) {
+  const b = body ?? {};
+  const fields = {};
+  const time = (v, max) => typeof v === 'string' && /^\d\d:\d\d$/.test(v) && hhmm(v) <= max;
+  if (typeof b.on_demand !== 'boolean') fields.on_demand = 'Use true or false.';
+  const days = Array.isArray(b.days) ? [...new Set(b.days)] : null;
+  if (!days || days.some((d) => !Number.isInteger(d) || d < 0 || d > 6))
+    fields.days = 'Pick days from 0 (Sunday) to 6 (Saturday).';
+  if (!time(b.from, 1439) || !time(b.to, 1440) || hhmm(b.from) >= hhmm(b.to ?? '00:00'))
+    fields.hours = 'Use HH:MM, with "from" before "to" (24:00 for midnight).';
+  return result(fields, { on_demand: b.on_demand, days: days?.sort(), from: b.from, to: b.to });
+}
+
+// Team 2's A14: what the Manong did, required before billing (main's usr_bookings.report, max 500).
+export function validateReport(body) {
+  const report = str(body?.report);
+  return !report || report.length > 500
+    ? { fields: { report: 'Describe the work you did, up to 500 characters.' } }
+    : { value: { report } };
 }
 
 // Mock aide: add a Manong, or (partial) change his services, accredited condos or active flag.
@@ -86,15 +174,6 @@ export function validateCancelReason(body) {
     : { value: { reason: reason || null } };
 }
 
-// The resident raises the offer while waiting ("Need faster arrival?"). Only up, never down.
-export function validateRaise(body, current) {
-  const p = body?.price_offer;
-  if (!peso(p, 0, 1e6)) return { fields: { price_offer: 'Enter a whole peso amount.' } };
-  if (current != null && p <= current)
-    return { fields: { price_offer: `Offer more than your current ₱${current}.` } };
-  return { value: { price_offer: p } };
-}
-
 export function validateMessage(body) {
   const text = str(body?.body);
   return !text || text.length > 500
@@ -133,17 +212,29 @@ export function validateReview(body) {
     fields.review = 'Write your review as text.';
   const review = str(b.review);
   if (review.length > 500) fields.review = 'Keep the review under 500 characters.';
-  const tip = b.tip ?? 0;
-  if (!peso(tip, 0, 100000)) fields.tip = 'Enter a whole peso tip.';
+  // No tip: the shared schema has nowhere to keep one (usr_booking_reviews dropped it).
   const payment_method = b.payment_method ?? null;
   if (payment_method !== null && !PAYMENT_METHODS.includes(payment_method))
     fields.payment_method = 'Choose GCash or cash.';
-  return result(fields, { rating: b.rating, praise, review, tip, payment_method });
+  return result(fields, { rating: b.rating, praise, review, payment_method });
 }
 
-// U15: the agreed price (or the resident's offer, or the base price) plus approved charges and tip.
+// U15: the agreed price (the resident's minimum, or the base price) plus every extra charge the
+// Manong logged while billing. The resident doesn't approve them (agreed by both PMs, 2026-11-30).
 export function billTotal(booking, charges = []) {
   const price = booking.agreed_price ?? booking.price_offer ?? booking.base_price ?? 0;
-  const extra = charges.filter((c) => c.status === 'approved').reduce((a, c) => a + c.amount, 0);
-  return price + extra + (booking.tip ?? 0);
+  return price + charges.reduce((a, c) => a + c.amount, 0);
+}
+
+// A chat photo's type from its first bytes, never from the header the client sent: JPEG, PNG or
+// WebP, else null. Returns the content type and the file extension.
+export function imageType(bytes) {
+  if (!Buffer.isBuffer(bytes) || bytes.length < 12) return null;
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff)
+    return { type: 'image/jpeg', ext: 'jpg' };
+  if (bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])))
+    return { type: 'image/png', ext: 'png' };
+  if (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP')
+    return { type: 'image/webp', ext: 'webp' };
+  return null;
 }

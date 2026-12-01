@@ -182,11 +182,45 @@ describe('bookings', () => {
       category: 'cleaning',
       service_type: 'STANDARD',
       booking_type: 'scheduled',
-      scheduled_for: '2099-01-01T02:30:00Z',
+      scheduled_for: new Date(Date.now() + 3 * 86400000).toISOString(),
+      price_offer: 1200,
     });
     expect(sched.body.booking.status).toBe(S.PENDING_CONFIRMATION);
     const list = await request(app).get('/api/bookings').set(as(token));
     expect(list.body.bookings.map((b) => b.category)).toEqual(['cleaning', 'plumbing']);
+  });
+  it('ends requests nobody took: on-demand after 15 minutes, scheduled at its start time', async () => {
+    const token = await tokenFor(juan);
+    const stale = (await book(token, plumbing)).body.booking.id;
+    const fresh = (await book(token, plumbing)).body.booking.id;
+    const late = (
+      await book(token, {
+        ...plumbing,
+        booking_type: 'scheduled',
+        scheduled_for: new Date(Date.now() + 3 * 86400000).toISOString(),
+      })
+    ).body.booking.id;
+    const row = (id) => store.bookings.find((b) => b.id === id);
+    row(stale).created_at = new Date(Date.now() - 16 * 60 * 1000).toISOString();
+    row(late).scheduled_for = new Date(Date.now() - 60 * 1000).toISOString();
+    const sweeping = createApp({ store, secret: () => SECRET, authLimit: 1000, sweepEveryMs: 0 });
+    const list = (await request(sweeping).get('/api/bookings').set(as(token))).body.bookings;
+    const status = Object.fromEntries(list.map((b) => [b.id, b.status]));
+    expect([status[stale], status[fresh], status[late]]).toEqual([
+      S.DECLINED,
+      S.REQUESTED,
+      S.DECLINED,
+    ]);
+  });
+  it('refuses a price below the base price, and takes the base price itself', async () => {
+    const token = await tokenFor(juan);
+    const low = await book(token, { ...plumbing, price_offer: 249 });
+    expect([low.status, low.body.error.fields.price_offer]).toEqual([
+      400,
+      "Your price can't be below the ₱250 base price.",
+    ]);
+    expect(store.bookings).toHaveLength(0);
+    expect((await book(token, { ...plumbing, price_offer: 250 })).status).toBe(201);
   });
   it("never shows or cancels someone else's booking", async () => {
     const [juanToken, mariaToken] = [await tokenFor(juan), await tokenFor(maria)];
@@ -264,5 +298,66 @@ describe('everything else', () => {
       .send({ mobile_number: juan.mobile_number, password: 'x' });
     expect([res.status, res.body.error.code]).toEqual([500, 'INTERNAL_ERROR']);
     expect(JSON.stringify(res.body)).not.toContain('db down');
+  });
+});
+
+describe('Google sign-in (open item 40)', () => {
+  const gApp = (email) =>
+    createApp({
+      store,
+      secret: () => SECRET,
+      authLimit: 1000,
+      googleClientId: 'cid',
+      exchangeGoogleCode: async (code) => (code === 'good' ? { email, name: 'Gina Google' } : null),
+    });
+  const callback = (a, state, cookie) =>
+    request(a)
+      .get(`/api/auth/google/callback?code=good&state=${state}`)
+      .set('Cookie', `g_state=${cookie}`);
+
+  it('is off without a client id', async () => {
+    expect((await request(app).get('/api/auth/google')).status).toBe(503);
+  });
+  it('sends the browser to Google with a state cookie', async () => {
+    const res = await request(gApp('x')).get('/api/auth/google');
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toMatch(/^https:\/\/accounts\.google\.com\/.*client_id=cid/);
+    expect(res.headers['set-cookie'][0]).toMatch(/g_state=.+HttpOnly/);
+  });
+  it('signs in the resident with that email and rejects a wrong state', async () => {
+    await register(juan);
+    const a = gApp('juan@example.com');
+    expect((await callback(a, 'abc', 'xyz')).headers.location).toBe('/#google_error=failed');
+    const ok = (await callback(a, 'abc', 'abc')).headers.location;
+    const token = new URLSearchParams(ok.slice(2)).get('google_token');
+    expect((await request(a).get('/api/me').set(as(token))).body.resident.email).toBe(juan.email);
+  });
+  it('signs up someone new with their Google email and a mobile number', async () => {
+    const a = gApp('gina@example.com');
+    const loc = new URLSearchParams((await callback(a, 's', 's')).headers.location.slice(2));
+    expect(loc.get('email')).toBe('gina@example.com');
+    expect(loc.get('name')).toBe('Gina Google');
+    const signup_token = loc.get('google_signup');
+    // The sign-up token is not an access token.
+    expect((await request(a).get('/api/me').set(as(signup_token))).status).toBe(401);
+    const reg = (body) => request(a).post('/api/auth/google/register').send(body);
+    expect(
+      (await reg({ signup_token: 'x', full_name: 'Gina', mobile_number: '09171112222' })).status,
+    ).toBe(401);
+    expect(
+      (await reg({ signup_token, full_name: 'Gina' })).body.error.fields.mobile_number,
+    ).toBeTruthy();
+    const res = await reg({
+      signup_token,
+      full_name: 'Gina Google',
+      mobile_number: '0917 111 2222',
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.resident).toMatchObject({
+      email: 'gina@example.com',
+      mobile_number: '+639171112222',
+    });
+    // Next time Google signs her straight in.
+    expect((await callback(a, 's', 's')).headers.location).toMatch(/^\/#google_token=/);
   });
 });

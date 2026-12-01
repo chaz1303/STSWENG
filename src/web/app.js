@@ -689,7 +689,7 @@ const timeline = (b) => {
     [now ? 'Requested' : 'Pending confirmation', now ? 'Today, 2:03 PM' : 'Oct 20, 4:12 PM'],
     [now ? 'Accepted' : 'Confirmed', now ? `${m} accepted at 2:05 PM` : `${m} confirmed at 4:15 PM`],
     ['In progress', b.status === 'onway' ? `${m} is on the way` : now ? `When ${m} starts the job` : `Starts ${DAY_LONG[b.day]} at ${b.time}`],
-    ['Completed', 'You review charges and pay'],
+    ['Completed', 'You check the bill and pay'],
   ];
   const doneTo = idx >= 2 ? 3 : 2; // steps marked done
   return `<div class="tl">${steps.map(([t, s], i) => {

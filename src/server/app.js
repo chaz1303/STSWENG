@@ -1,33 +1,48 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import {
   hashPassword,
+  signSignupToken,
   signToken,
   validateLogin,
   validateProfile,
   validateRegister,
   verifyPassword,
+  verifySignupToken,
   verifyToken,
 } from '../services/auth.js';
-import { buildCatalog, CANCELLABLE, validateBooking } from '../services/bookings.js';
+import {
+  buildCatalog,
+  CANCELLABLE,
+  CHAT_CLOSED,
+  MAX_REQUEST_PHOTOS,
+  REQUEST_EXPIRY_MINUTES,
+  STALE_JOB_HOURS,
+  validateBooking,
+} from '../services/bookings.js';
 import {
   billTotal,
   checkOffer,
+  clashes,
+  DEFAULT_AVAILABILITY,
   EARLY_START_MINUTES,
+  imageType,
   tooEarlyToStart,
   validateCancelReason,
   validateCharge,
   validateMessage,
   validateOffer,
   validateProgress,
-  validateRaise,
   validateAide,
+  validateAvailability,
+  validateReport,
   validateReview,
 } from '../services/offers.js';
 import { MAX_UNITS, validateUnit } from '../services/units.js';
 import { BOOKING_STATES, canTransition } from '../utils/contract.js';
 import { getDb } from './db.js';
+import { supabaseStorage } from './storage.js';
 import { pgStore } from './store.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -36,8 +51,6 @@ const MOCK_AIDE_DIR = fileURLToPath(new URL('../mock-aide', import.meta.url));
 // Compared against when the account doesn't exist, so a wrong number takes as long as a wrong password.
 const DUMMY_HASH = hashPassword('no such resident');
 const TOO_MANY = 'Too many attempts. Please wait a few minutes and try again.';
-// The demo resident "Continue with Google" signs in as (Enzo Santos, db/seed.js).
-const DEBUG_RESIDENT_MOBILE = '+639175550142';
 
 const fail = (res, status, code, message, fields) =>
   res.status(status).json({ error: { code, message, ...(fields && { fields }) } });
@@ -83,6 +96,33 @@ const tooMany = (res, seconds) => {
   return fail(res, 429, 'TOO_MANY_REQUESTS', TOO_MANY);
 };
 
+// Swaps a Google sign-in code for the account's verified { email, name }, or null. The ID token comes straight
+// from Google over TLS, so its claims can be read without checking the signature (Google's own advice).
+async function googleEmailFromCode(code, clientId, clientSecret, redirectUri) {
+  try {
+    const r = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code,
+        client_id: clientId,
+        client_secret: clientSecret ?? '',
+        redirect_uri: redirectUri,
+        grant_type: 'authorization_code',
+      }),
+    });
+    if (!r.ok) return null;
+    const { id_token } = await r.json();
+    const p = JSON.parse(Buffer.from(String(id_token).split('.')[1], 'base64url'));
+    const issOk = ['accounts.google.com', 'https://accounts.google.com'].includes(p.iss);
+    return issOk && p.aud === clientId && p.email_verified === true && p.exp * 1000 > Date.now()
+      ? { email: String(p.email).toLowerCase(), name: String(p.name ?? '').slice(0, 100) }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 // `store` and `secret` can be replaced in tests. The default store reaches the database lazily, so
 // routes that don't need it (health, the static prototype) work without DATABASE_URL.
 export function createApp({
@@ -94,6 +134,14 @@ export function createApp({
   // residents' data lives. Its API needs mockAideKey in the X-Mock-Aide-Key header.
   mockAide = process.env.MOCK_AIDE === '1',
   mockAideKey = process.env.MOCK_AIDE_KEY,
+  // Chat photos (migration 009). null turns the photo routes off.
+  storage = supabaseStorage(),
+  // How often reading bookings may first end stale requests (0 = every time, for tests).
+  sweepEveryMs = 30 * 1000,
+  // Google sign-in. No client id turns the Google routes off. exchangeGoogleCode is swapped in tests.
+  googleClientId = process.env.GOOGLE_CLIENT_ID,
+  googleClientSecret = process.env.GOOGLE_CLIENT_SECRET,
+  exchangeGoogleCode = googleEmailFromCode,
 } = {}) {
   const app = express();
   app.set('trust proxy', 1); // one proxy in front on the host, so req.ip is the client's address
@@ -104,7 +152,7 @@ export function createApp({
     res.set({
       'Content-Security-Policy':
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
-        "font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; " +
+        `font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:${storage ? ` ${storage.origin}` : ''}; ` +
         "connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com; " +
         "manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
       'Strict-Transport-Security': 'max-age=31536000',
@@ -189,14 +237,79 @@ export function createApp({
       );
     res.json({ token: signToken(resident.id, secret()), resident: publicResident(resident) });
   });
-  // Debug sign-in: "Continue with Google" logs in as Enzo Santos with no password, and the app then
-  // works on his real database rows. shortcut: on everywhere at marn's request (2026-11-14), so anyone
-  // can open Enzo's account. Replace with real Google sign-in before real residents use the app (open item 40).
-  auth.post('/google-debug', async (req, res) => {
-    const resident = await store.findResidentForLogin({ mobile_number: DEBUG_RESIDENT_MOBILE });
-    if (!resident)
-      return fail(res, 404, 'NOT_FOUND', 'The debug account is missing. Run npm run seed.');
-    res.json({ token: signToken(resident.id, secret()), resident: publicResident(resident) });
+  // Google sign-in (open item 40), server-side code flow: the browser goes to Google and back, and the
+  // server swaps the code for the account's verified email. A resident with that email is signed in;
+  // anyone else gets a sign-up token and finishes with a mobile number (POST /google/register).
+  // The app gets either token in the URL fragment, which never reaches a server.
+  const googleRedirect = () => `${process.env.APP_URL ?? ''}/api/auth/google/callback`;
+  auth.get('/google', (req, res) => {
+    if (!googleClientId) return fail(res, 503, 'NOT_CONFIGURED', 'Google sign-in is not set up.');
+    const state = randomBytes(24).toString('base64url');
+    res.cookie('g_state', state, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: req.secure,
+      maxAge: 10 * 60 * 1000,
+      path: '/api/auth/google',
+    });
+    const q = new URLSearchParams({
+      client_id: googleClientId,
+      redirect_uri: googleRedirect(),
+      response_type: 'code',
+      scope: 'openid email profile',
+      state,
+      prompt: 'select_account',
+    });
+    res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${q}`);
+  });
+  auth.get('/google/callback', async (req, res) => {
+    const back = (k, v, more = {}) => res.redirect(`/#${new URLSearchParams({ [k]: v, ...more })}`);
+    const cookie = /(?:^|;\s*)g_state=([^;]+)/.exec(req.get('cookie') ?? '')?.[1];
+    res.clearCookie('g_state', { path: '/api/auth/google' });
+    const { code, state } = req.query;
+    if (!googleClientId || typeof code !== 'string' || !cookie || state !== cookie)
+      return back('google_error', 'failed');
+    const google = await exchangeGoogleCode(
+      code,
+      googleClientId,
+      googleClientSecret,
+      googleRedirect(),
+    );
+    if (!google) return back('google_error', 'failed');
+    const resident = await store.findResidentForLogin({ email: google.email });
+    if (resident) return back('google_token', signToken(resident.id, secret()));
+    back('google_signup', signSignupToken(google.email, google.name, secret()), google);
+  });
+  auth.post('/google/register', async (req, res) => {
+    const google = verifySignupToken(req.body?.signup_token, secret());
+    if (!google)
+      return fail(res, 401, 'SIGNUP_EXPIRED', 'Your Google sign-up timed out. Please start again.');
+    const { value, fields } = validateProfile({
+      full_name: req.body.full_name ?? '',
+      mobile_number: req.body.mobile_number ?? '',
+    });
+    if (fields)
+      return fail(res, 400, 'VALIDATION_ERROR', 'Please check the highlighted fields.', fields);
+    try {
+      // No password: this resident signs in with Google. The random one is never shown, so it can't be
+      // guessed. Same verification shortcut as /register (open items 15, 24).
+      const resident = await store.createResident({
+        ...value,
+        email: google.email,
+        password_hash: await hashPassword(randomBytes(32).toString('base64url')),
+        is_verified_email: true,
+        is_verified_number: true,
+      });
+      res
+        .status(201)
+        .json({ token: signToken(resident.id, secret()), resident: publicResident(resident) });
+    } catch (e) {
+      if (e.taken === 'email')
+        return fail(res, 409, 'EMAIL_TAKEN', 'An account with this email address already exists.');
+      if (e.taken === 'mobile_number')
+        return fail(res, 409, 'MOBILE_TAKEN', 'An account with this mobile number already exists.');
+      throw e;
+    }
   });
   app.use('/api/auth', auth);
 
@@ -205,6 +318,25 @@ export function createApp({
   app.get('/api/categories', async (req, res) => {
     const { categories, prices } = await store.listCatalog();
     res.json({ categories: buildCatalog(categories, prices) });
+  });
+  // U02: the buildings a resident can save a unit in, for the app's picker.
+  app.get('/api/condos', async (req, res) => {
+    res.json({ condos: await store.listCondos() });
+  });
+
+  // Requests nobody took end as Declined. Done when bookings are read rather than on a timer, because
+  // the host sleeps when idle. A failed sweep never blocks the read.
+  let lastSweep = 0;
+  app.use(['/api/bookings', '/api/mock-aide/bookings'], async (req, res, next) => {
+    if (Date.now() - lastSweep >= sweepEveryMs) {
+      lastSweep = Date.now();
+      try {
+        await store.expireRequests(REQUEST_EXPIRY_MINUTES, STALE_JOB_HOURS);
+      } catch (e) {
+        console.error('expireRequests failed:', e.code ?? e.message);
+      }
+    }
+    next();
   });
 
   // Everything below needs a valid access token.
@@ -291,6 +423,11 @@ export function createApp({
     if (fields) return badFields(res, fields);
     const price = await store.findPrice(value.category, value.service_type);
     if (!price) return badFields(res, { category: 'This service is not available.' });
+    // The resident's price is the minimum payment, so it can't go below the base charge (U06).
+    if (value.price_offer !== null && value.price_offer < price.base_price)
+      return badFields(res, {
+        price_offer: `Your price can't be below the ₱${price.base_price.toLocaleString('en-PH')} base price.`,
+      });
     if (!(await store.findUnit(req.residentId, value.unit_id)))
       return badFields(res, { unit_id: 'Choose one of your saved units.' });
     const booking = await store.createBooking(req.residentId, {
@@ -323,6 +460,68 @@ export function createApp({
   });
 
   // After the request: offers, chat, extra charges and the rating. Every :id must be the caller's.
+  // A photo message carries image_url, a signed link to it that expires (see storage.js).
+  const withLinks = (messages) =>
+    Promise.all(
+      messages.map(async (m) =>
+        m.attachment_url
+          ? { ...m, image_url: storage && (await storage.link(m.attachment_url)) }
+          : m,
+      ),
+    );
+  // The photo is the raw request body (image/jpeg, image/png or image/webp, 2 MB at most), checked by
+  // its bytes. Returns the message, or null once it has answered with an error.
+  const photoParser = express.raw({ type: 'image/*', limit: '2mb' });
+  // Chat is for a booked, live job (CHAT_CLOSED). Answers and returns true when it is closed.
+  const chatShut = (res, booking) => {
+    if (!booking.aide_id) fail(res, 409, 'NO_MANONG', 'Chat opens once a Manong is booked.');
+    else if (CHAT_CLOSED.includes(booking.status))
+      fail(
+        res,
+        409,
+        'CHAT_CLOSED',
+        `Chat is closed: this booking is ${booking.status.toLowerCase()}.`,
+      );
+    else return false;
+    return true;
+  };
+  const sendPhoto = async (req, res, booking, aide_id, sender) => {
+    if (chatShut(res, booking)) return null;
+    if (!storage) {
+      fail(res, 503, 'NO_STORAGE', 'Photos are not set up on this server yet.');
+      return null;
+    }
+    const kind = imageType(req.body);
+    if (!kind) {
+      badFields(res, { image: 'Send a JPEG, PNG or WebP photo of up to 2 MB.' });
+      return null;
+    }
+    const path = `${booking.id}/${randomUUID()}.${kind.ext}`;
+    await storage.upload(path, req.body, kind.type);
+    const message = await store.addMessage({
+      booking_id: booking.id,
+      aide_id,
+      sender,
+      attachment_url: path,
+    });
+    return (await withLinks([message]))[0];
+  };
+  // Request photos (U04), each with a signed link like chat photos.
+  const photoLinks = (rows) =>
+    Promise.all(
+      rows.map(async (a) => ({ ...a, image_url: storage && (await storage.link(a.file_url)) })),
+    );
+  // A table whose row level security has no policy for user_side refuses the write: usr_payments and
+  // aide_booking_attachments until migration 010 (test DB) or 011 (main); on main, Manong services,
+  // accreditations and payments until 013.
+  const NO_POLICY = '42501';
+  const notSetUp = (res) =>
+    fail(
+      res,
+      503,
+      'NOT_SET_UP',
+      "This database doesn't let the User Side app write that yet (see db/migrations 010, 011, 013).",
+    );
   const bookingNotFound = (res) => fail(res, 404, 'NOT_FOUND', 'Booking not found.');
   const validIds = (req, res) => {
     const ok = Object.values(req.params).every((v) => UUID.test(v));
@@ -334,24 +533,56 @@ export function createApp({
     if (!validIds(req, res)) return;
     const d = await store.bookingDetail(req.residentId, req.params.id);
     if (!d) return bookingNotFound(res);
-    res.json({ ...d, total: billTotal(d.booking, d.charges) });
+    res.json({
+      ...d,
+      messages: await withLinks(d.messages),
+      attachments: await photoLinks(d.attachments),
+      total: billTotal(d.booking, d.charges),
+    });
   });
-  app.patch('/api/bookings/:id/offer', requireResident, async (req, res) => {
+  // U04: up to MAX_REQUEST_PHOTOS photos on a request, while no Manong is booked yet. Same checks as
+  // chat photos. The row goes in first, so a full or closed request uploads nothing.
+  app.post('/api/bookings/:id/attachments', requireResident, photoParser, async (req, res) => {
     if (!validIds(req, res)) return;
-    const current = await store.findBooking(req.residentId, req.params.id);
-    if (!current) return bookingNotFound(res);
-    const { value, fields } = validateRaise(req.body, current.price_offer);
-    if (fields) return badFields(res, fields);
-    const booking = await store.raiseOffer(req.residentId, req.params.id, value.price_offer);
-    if (!booking)
-      return fail(res, 409, 'CANNOT_RAISE', 'A Manong is already booked for this request.');
-    res.json({ booking });
+    if (!storage) return fail(res, 503, 'NO_STORAGE', 'Photos are not set up on this server yet.');
+    const kind = imageType(req.body);
+    if (!kind) return badFields(res, { image: 'Send a JPEG, PNG or WebP photo of up to 2 MB.' });
+    const path = `${req.params.id}/request/${randomUUID()}.${kind.ext}`;
+    let row;
+    try {
+      row = await store.addAttachment(req.residentId, req.params.id, path, MAX_REQUEST_PHOTOS);
+    } catch (e) {
+      if (e.code === NO_POLICY) return notSetUp(res);
+      throw e;
+    }
+    if (!row) {
+      if (!(await store.findBooking(req.residentId, req.params.id))) return bookingNotFound(res);
+      return fail(
+        res,
+        409,
+        'CANNOT_ADD_PHOTO',
+        `You can add up to ${MAX_REQUEST_PHOTOS} photos before a Manong is booked.`,
+      );
+    }
+    try {
+      await storage.upload(path, req.body, kind.type);
+    } catch (e) {
+      await store.removeAttachment(row.id);
+      throw e;
+    }
+    res.status(201).json({ attachment: (await photoLinks([row]))[0] });
   });
   app.post('/api/bookings/:id/offers/:offerId/accept', requireResident, async (req, res) => {
     if (!validIds(req, res)) return;
     const r = await store.acceptOffer(req.residentId, req.params.id, req.params.offerId);
     if (r.error === 'NOT_FOUND') return fail(res, 404, 'NOT_FOUND', 'Offer not found.');
     if (r.error) return fail(res, 409, 'OFFER_CLOSED', 'This offer is no longer available.');
+    // Team 2's A10: he is busy then now, so he leaves the other queues whose times clash with this job.
+    const b = r.booking;
+    const clashing = (await store.aideJobs(b.aide_id))
+      .filter((j) => j.offer_status === 'open' && !j.aide_id && j.id !== b.id && clashes(j, b))
+      .map((j) => j.id);
+    if (clashing.length) await store.aideLeaveQueue(b.aide_id, clashing);
     res.json({ booking: r.booking });
   });
   app.post('/api/bookings/:id/offers/:offerId/decline', requireResident, async (req, res) => {
@@ -364,7 +595,7 @@ export function createApp({
     if (!validIds(req, res)) return;
     const booking = await store.findBooking(req.residentId, req.params.id);
     if (!booking) return bookingNotFound(res);
-    if (!booking.aide_id) return fail(res, 409, 'NO_MANONG', 'Chat opens once a Manong is booked.');
+    if (chatShut(res, booking)) return;
     const { value, fields } = validateMessage(req.body);
     if (fields) return badFields(res, fields);
     const message = await store.addMessage({
@@ -375,15 +606,12 @@ export function createApp({
     });
     res.status(201).json({ message });
   });
-  // U14: approve or decline a part the Manong added.
-  app.patch('/api/bookings/:id/charges/:chargeId', requireResident, async (req, res) => {
+  app.post('/api/bookings/:id/photos', requireResident, photoParser, async (req, res) => {
     if (!validIds(req, res)) return;
-    if (typeof req.body?.approved !== 'boolean')
-      return badFields(res, { approved: 'Use true or false.' });
-    const { id, chargeId } = req.params;
-    const charge = await store.decideCharge(req.residentId, id, chargeId, req.body.approved);
-    if (!charge) return fail(res, 404, 'NOT_FOUND', 'No pending charge with that id.');
-    res.json({ charge });
+    const booking = await store.findBooking(req.residentId, req.params.id);
+    if (!booking) return bookingNotFound(res);
+    const message = await sendPhoto(req, res, booking, booking.aide_id, 'resident');
+    if (message) res.status(201).json({ message });
   });
   // U16, U17: rate, tip and close a completed job.
   app.post('/api/bookings/:id/review', requireResident, async (req, res) => {
@@ -415,7 +643,8 @@ export function createApp({
       next();
     });
     const aideOf = async (req, res) => {
-      const id = req.body?.aide_id;
+      // In the JSON body, or ?aide_id= when the body is a photo.
+      const id = Buffer.isBuffer(req.body) ? req.query.aide_id : req.body?.aide_id;
       const aide = typeof id === 'string' && UUID.test(id) ? await store.findAide(id) : null;
       if (!aide) badFields(res, { aide_id: 'Choose which Manong you are.' });
       return aide;
@@ -427,9 +656,37 @@ export function createApp({
     };
     const notYours = (res) =>
       fail(res, 409, 'NOT_YOUR_JOB', 'Only the Manong booked for this job can do that.');
+    // Team 2's A04, A05, A19. Main has no table for availability yet, so the mock keeps it here.
+    // shortcut: in memory, back to "takes anything" when the server restarts; move it to the
+    // database once Team 2 adds availability there.
+    const availability = new Map();
+    const availOf = (id) => availability.get(id) ?? DEFAULT_AVAILABILITY;
+    // A write refused by row level security (see notSetUp) answers 503 and returns undefined.
+    const guarded = async (res, fn) => {
+      try {
+        return await fn();
+      } catch (e) {
+        if (e.code !== NO_POLICY) throw e;
+        notSetUp(res);
+      }
+    };
 
     app.get('/api/mock-aide/aides', async (req, res) => {
-      res.json({ aides: await store.aideList() });
+      const aides = await store.aideList();
+      res.json({ aides: aides.map((a) => ({ ...a, availability: availOf(a.id) })) });
+    });
+    app.put('/api/mock-aide/aides/:aideId/availability', async (req, res) => {
+      if (!UUID.test(req.params.aideId) || !(await store.findAide(req.params.aideId)))
+        return fail(res, 404, 'NOT_FOUND', 'No such Manong.');
+      const { value, fields } = validateAvailability(req.body);
+      if (fields) return badFields(res, fields);
+      availability.set(req.params.aideId, value);
+      res.json({ availability: value });
+    });
+    // His jobs, queue entries and earnings (A17, A18).
+    app.get('/api/mock-aide/aides/:aideId/jobs', async (req, res) => {
+      if (!UUID.test(req.params.aideId)) return fail(res, 404, 'NOT_FOUND', 'No such Manong.');
+      res.json({ jobs: await store.aideJobs(req.params.aideId) });
     });
     app.get('/api/mock-aide/condos', async (req, res) => {
       res.json({ condos: await store.aideCondos() });
@@ -438,54 +695,98 @@ export function createApp({
     app.post('/api/mock-aide/aides', async (req, res) => {
       const { value, fields } = validateAide(req.body);
       if (fields) return badFields(res, fields);
-      res.status(201).json({ aide: await store.aideCreate(value) });
+      const aide = await guarded(res, () => store.aideCreate(value));
+      if (aide) res.status(201).json({ aide });
     });
     app.patch('/api/mock-aide/aides/:aideId', async (req, res) => {
       const notFound = () => fail(res, 404, 'NOT_FOUND', 'No such Manong.');
       if (!UUID.test(req.params.aideId)) return notFound();
       const { value, fields } = validateAide(req.body, { partial: true });
       if (fields) return badFields(res, fields);
-      const aide = await store.aideUpdate(req.params.aideId, value);
+      const aide = await guarded(res, () => store.aideUpdate(req.params.aideId, value));
+      if (aide === undefined) return; // refused, already answered
       if (!aide) return notFound();
       res.json({ aide });
     });
     app.get('/api/mock-aide/bookings', async (req, res) => {
-      res.json({ bookings: await store.aideListBookings() });
+      const bookings = await store.aideListBookings();
+      for (const b of bookings) {
+        b.messages = await withLinks(b.messages);
+        b.attachments = await photoLinks(b.attachments);
+      }
+      res.json({ bookings });
     });
     // Clean sweep so the free database doesn't fill up with test bookings. Irreversible, so the body
-    // must say { confirm: 'DELETE' }.
+    // must say { confirm: 'DELETE' }. Answers { deleted, kept }: paid non-cash jobs are kept.
     app.delete('/api/mock-aide/bookings', async (req, res) => {
       if (req.body?.confirm !== 'DELETE')
         return badFields(res, { confirm: 'Send confirm: "DELETE" to delete every booking.' });
-      res.json({ deleted: await store.aideDeleteAllBookings() });
+      res.json(await store.aideDeleteAllBookings());
     });
-    // Take the resident's price (no price, or the same price) or counter it. One answer per Manong.
+    // The booked Manong confirms he was paid for his completed job (cash or GCash, as the resident
+    // chose). The resident sees Paid; no payment gateway is involved.
+    app.post('/api/mock-aide/bookings/:id/paid', async (req, res) => {
+      const aide = await aideOf(req, res);
+      if (!aide) return;
+      const booking = await aideBooking(req, res);
+      if (!booking) return;
+      let payment;
+      try {
+        payment = await store.aideMarkPaid(booking.id, aide.id);
+      } catch (e) {
+        if (e.code === NO_POLICY) return notSetUp(res);
+        throw e;
+      }
+      if (!payment)
+        return fail(
+          res,
+          409,
+          'CANNOT_MARK_PAID',
+          'Only the booked Manong can mark a completed job paid, once.',
+        );
+      res.status(201).json({ payment });
+    });
+    // The Manong accepts the request and joins its queue at the resident's price. One entry per Manong.
     app.post('/api/mock-aide/bookings/:id/offers', async (req, res) => {
-      const { value, fields } = validateOffer(req.body);
+      const { fields } = validateOffer(req.body);
       if (fields) return badFields(res, fields);
       const aide = await aideOf(req, res);
       if (!aide) return;
       const booking = await aideBooking(req, res);
       if (!booking) return;
-      const asked = booking.price_offer ?? booking.base_price;
-      const price = value.price ?? asked;
-      if (price == null) return badFields(res, { price: 'Name your price.' });
-      const problem = checkOffer(aide, booking, price);
-      if (problem?.code) return fail(res, 409, problem.code, problem.message);
-      if (problem) return badFields(res, { price: problem.field });
-      const kind = price === asked ? 'accept' : 'counter';
-      const offer = await store.aideMakeOffer(booking.id, aide.id, price, kind);
+      const problem = checkOffer(aide, booking, {
+        availability: availOf(aide.id),
+        jobs: await store.aideJobs(aide.id),
+      });
+      if (problem) return fail(res, 409, problem.code, problem.message);
+      const offer = await store.aideMakeOffer(booking.id, aide.id);
       if (!offer)
-        return fail(res, 409, 'CANNOT_OFFER', 'You already answered, or the request is closed.');
+        return fail(
+          res,
+          409,
+          'CANNOT_OFFER',
+          "You're already in the queue, or the request is closed.",
+        );
       res.status(201).json({ offer });
     });
-    // Start, finish (the Manong confirms the job is done), or decline a request nobody can take.
+    // A08: he leaves the queue of a request he joined, while the resident hasn't picked anyone.
+    app.post('/api/mock-aide/bookings/:id/offers/leave', async (req, res) => {
+      const aide = await aideOf(req, res);
+      if (!aide) return;
+      const booking = await aideBooking(req, res);
+      if (!booking) return;
+      if (!(await store.aideLeaveQueue(aide.id, [booking.id])))
+        return fail(res, 409, 'NOT_QUEUED', "You aren't waiting in this request's queue.");
+      res.status(204).end();
+    });
+    // Start, bill (log extra charges after the job), finish, or decline a request nobody can take.
+    // Finishing needs no approval from the resident.
     app.patch('/api/mock-aide/bookings/:id/status', async (req, res) => {
       const to = req.body?.status;
       const booking = await aideBooking(req, res);
       if (!booking) return;
       if (
-        ![S.IN_PROGRESS, S.COMPLETED, S.DECLINED].includes(to) ||
+        ![S.IN_PROGRESS, S.BILLING, S.COMPLETED, S.DECLINED].includes(to) ||
         !canTransition(booking.booking_type, booking.status, to)
       )
         return fail(
@@ -501,6 +802,13 @@ export function createApp({
         if (!aide) return;
         if (booking.aide_id !== aide.id) return notYours(res);
       }
+      // A14: what he did, required before billing (main refuses Billing without it).
+      let report = null;
+      if (to === S.BILLING) {
+        const r = validateReport(req.body);
+        if (r.fields) return badFields(res, r.fields);
+        report = r.value.report;
+      }
       // bypass_date lets testers start a scheduled job days early (this route is the mock aide only).
       if (to === S.IN_PROGRESS && req.body?.bypass_date !== true && tooEarlyToStart(booking))
         return fail(
@@ -509,7 +817,13 @@ export function createApp({
           'TOO_EARLY',
           `This job is booked for ${new Date(booking.scheduled_for).toLocaleString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' })}. It can start ${EARLY_START_MINUTES} minutes before. Tick "Bypass the date" to start it now.`,
         );
-      const moved = await store.aideSetStatus(booking.id, booking.status, to, booking.aide_id);
+      const moved = await store.aideSetStatus(
+        booking.id,
+        booking.status,
+        to,
+        booking.aide_id,
+        report,
+      );
       if (!moved) return fail(res, 409, 'STALE', 'The booking changed. Refresh and try again.');
       res.json({ booking: moved });
     });
@@ -545,6 +859,32 @@ export function createApp({
       if (!charge) return notYours(res);
       res.status(201).json({ charge });
     });
+    // A13: a charge logged by mistake is voided (kept, but off the bill).
+    app.post('/api/mock-aide/bookings/:id/charges/:chargeId/void', async (req, res) => {
+      const aide = await aideOf(req, res);
+      if (!aide) return;
+      const booking = await aideBooking(req, res);
+      if (!booking) return;
+      if (!UUID.test(req.params.chargeId)) return fail(res, 404, 'NOT_FOUND', 'Charge not found.');
+      const charge = await store.aideVoidCharge(booking.id, req.params.chargeId, aide.id);
+      if (!charge)
+        return fail(
+          res,
+          409,
+          'CANNOT_VOID',
+          'Only the booked Manong can void a charge on his job, before it is finished.',
+        );
+      res.json({ charge });
+    });
+    app.post('/api/mock-aide/bookings/:id/photos', photoParser, async (req, res) => {
+      const aide = await aideOf(req, res);
+      if (!aide) return;
+      const booking = await aideBooking(req, res);
+      if (!booking) return;
+      if (booking.aide_id !== aide.id) return notYours(res);
+      const message = await sendPhoto(req, res, booking, aide.id, 'aide');
+      if (message) res.status(201).json({ message });
+    });
     app.post('/api/mock-aide/bookings/:id/messages', async (req, res) => {
       const { value, fields } = validateMessage(req.body);
       if (fields) return badFields(res, fields);
@@ -553,6 +893,7 @@ export function createApp({
       const booking = await aideBooking(req, res);
       if (!booking) return;
       if (booking.aide_id !== aide.id) return notYours(res);
+      if (chatShut(res, booking)) return;
       const message = await store.addMessage({
         booking_id: booking.id,
         aide_id: aide.id,
@@ -579,6 +920,8 @@ export function createApp({
   // Express 5 sends rejected async handlers here.
   app.use((err, req, res, next) => {
     if (res.headersSent) return next(err);
+    if (err.type === 'entity.too.large' && req.is('image/*'))
+      return fail(res, 413, 'TOO_LARGE', 'Photos can be up to 2 MB.');
     if (err.type === 'entity.parse.failed' || err.type === 'entity.too.large')
       return fail(res, 400, 'VALIDATION_ERROR', 'The request body is not valid JSON.');
     console.error(`${req.method} ${req.path}:`, err.message);

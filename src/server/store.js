@@ -1,4 +1,5 @@
-// SQL for residents, saved addresses, the service catalogue, Manongs and bookings (db/schema.sql).
+// SQL for residents, saved addresses, the service catalogue, Manongs and bookings (db/schema.sql,
+// main's schema mirrored on 2026-11-30).
 // Every query is parameterised. The app talks to this object only, so tests can swap in an in-memory
 // store with the same methods (tests/helpers/memoryStore.js).
 //
@@ -8,7 +9,8 @@
 //  - a "unit" is a usr_resident_addresses row; building, street and city come from its condo
 //  - the database statuses On the way / Arrived show as Accepted (on-demand) or Confirmed (scheduled)
 //    plus aide_status, which is what contract.js and both apps still expect
-//  - rating, review and tip come from usr_booking_reviews
+//  - rating and review come from usr_booking_reviews (main has no tip)
+//  - a booking's code (BK-1001-20261130) comes from main's trigger
 import { BOOKING_STATES, BOOKING_TYPES } from '../utils/contract.js';
 
 const S = BOOKING_STATES;
@@ -39,30 +41,47 @@ const BOOKING = `b.booking_id AS id, lower(sc.name) AS category, b.service_type,
   co.condo_building_id AS condo_id, co.name AS condo_name,
   b.symptoms, b.base_price, b.payment_method, b.aide_id, b.agreed_price,
   CASE b.status WHEN '${ON_THE_WAY}' THEN 'on_the_way' WHEN '${ARRIVED}' THEN 'arrived' END AS aide_status,
-  b.eta_minutes, rv.rating, rv.review, rv.tip, rv.reviewed_at, b.cancel_reason, b.created_at, b.updated_at`;
+  b.eta_minutes, rv.rating, rv.review, rv.reviewed_at, b.cancel_reason, b.booking_code AS code, b.report,
+  b.created_at, b.updated_at,
+  (SELECT p.payment_status::text FROM usr_payments p WHERE p.booking_id = b.booking_id
+   ORDER BY p.created_at DESC LIMIT 1) AS payment_status`;
+// Photos the resident added to the request (U04); file_url is the path in the chat-images bucket.
+const ATTACHMENT = 'photo_id AS id, booking_id, file_url, created_at';
 
 // One row per Manong in the shape the apps draw. skills and categories come from their services.
 // shortcut: aggregates every aide on each use; fine for tens of Manongs, make it a view or cache past that.
-const AIDES = `(SELECT a.aide_id AS id, lower(a.first_name) AS key, concat_ws(' ', a.first_name, a.last_name) AS full_name,
+const AIDES = `(SELECT a.id, lower(a.first_name) AS key, concat_ws(' ', a.first_name, a.last_name) AS full_name,
     coalesce(string_agg(c.name, ' & ' ORDER BY c.sort_order), '') AS skills,
     coalesce(array_agg(lower(c.name) ORDER BY c.sort_order) FILTER (WHERE c.name IS NOT NULL), '{}') AS categories,
-    a.rating::float AS rating, a.jobs_count, a.profile_photo_path AS photo, NULL::text AS vehicle, a.is_active,
-    a.first_name, a.last_name,
+    -- U10: computed from residents' reviews and completed jobs; aide_aides.rating/jobs_count are never updated
+    -- by either app, so they only fill in when there are no reviews yet.
+    coalesce((SELECT round(avg(r.rating), 1)::float FROM usr_booking_reviews r
+      JOIN usr_bookings rb ON rb.booking_id = r.booking_id WHERE rb.aide_id = a.id), a.rating::float) AS rating,
+    greatest((SELECT count(*)::int FROM usr_bookings cb WHERE cb.aide_id = a.id AND cb.status = '${S.COMPLETED}'),
+      a.jobs_count) AS jobs_count,
+    a.profile_photo_path AS photo, NULL::text AS vehicle, a.is_active,
+    a.first_name, a.last_name, nullif(a.phone_number, '') AS phone,
     (SELECT coalesce(array_agg(x.condo_building_id), '{}') FROM aide_condominium_accreditations x
-     WHERE x.aide_id = a.aide_id AND x.accreditation_status = 'Accredited') AS condos
+     WHERE x.aide_id = a.id AND x.accreditation_status = 'Accredited') AS condos
   FROM aide_aides a
-  LEFT JOIN aide_aides_categories ac ON ac.aide_id = a.aide_id
+  LEFT JOIN aide_aides_service_categories ac ON ac.aide_id = a.id
   LEFT JOIN aide_service_categories c ON c.service_category_id = ac.service_category_id
-  GROUP BY a.aide_id)`;
+  WHERE NOT a.is_deleted
+  GROUP BY a.id)`;
 const AIDE =
-  'id, key, full_name, first_name, last_name, skills, categories, condos, rating, jobs_count, photo, vehicle, is_active';
+  'id, key, full_name, first_name, last_name, skills, categories, condos, rating, jobs_count, photo, vehicle, is_active, phone';
 const aideJson = (a) =>
   `CASE WHEN ${a}.id IS NULL THEN NULL ELSE json_build_object('id', ${a}.id, 'key', ${a}.key,
      'full_name', ${a}.full_name, 'skills', ${a}.skills, 'rating', ${a}.rating,
      'jobs_count', ${a}.jobs_count, 'photo', ${a}.photo, 'vehicle', ${a}.vehicle) END`;
 const OFFER = 'booking_offer_id AS id, booking_id, aide_id, price, kind, status, created_at';
-const CHARGE = 'booking_charge_id AS id, booking_id, aide_id, label, amount, status, created_at';
-const MESSAGE = 'booking_message_id AS id, booking_id, aide_id, sender, body, created_at';
+// Charges need no approval (agreed by both PMs): the Manong logs them while billing, and voids a
+// mistake. Residents and totals see only 'approved' ones, like main's usr_bookings_v.
+const CHARGE = 'booking_charge_id AS id, booking_id, label, amount, status, created_at';
+const BILLED = `status = 'approved'`;
+// A photo message has no body; attachment_url is its path in the chat-images bucket.
+const MESSAGE =
+  'booking_message_id AS id, booking_id, aide_id, sender, body, message_type AS type, attachment_url, created_at';
 
 const UNIT_FROM = `usr_resident_addresses ra JOIN usr_condominiums co ON co.condo_building_id = ra.condo_building_id`;
 const UNIT = `ra.resident_address_id AS id, co.name AS building, ra.tower, ra.floor, ra.unit_number, co.street,
@@ -116,9 +135,9 @@ export function pgStore(getDb) {
   // Replaces a Manong's services and/or accredited condos (mock aide management).
   async function setAideLinks(t, id, { categories, condos }) {
     if (categories) {
-      await t(`DELETE FROM aide_aides_categories WHERE aide_id = $1`, [id]);
+      await t(`DELETE FROM aide_aides_service_categories WHERE aide_id = $1`, [id]);
       await t(
-        `INSERT INTO aide_aides_categories (aide_id, service_category_id)
+        `INSERT INTO aide_aides_service_categories (aide_id, service_category_id)
          SELECT $1, service_category_id FROM aide_service_categories WHERE lower(name) = ANY($2)`,
         [id, categories],
       );
@@ -341,12 +360,17 @@ export function pgStore(getDb) {
         resident(residentId),
       );
     },
-    // U18. Each with its Manong and the approved extra charges, for history and receipts.
+    // U18. Each with its Manong and the extra charges, for history and receipts. open_offers and
+    // aide_messages let the app notice news on bookings the resident doesn't have open (U20).
     listBookings(residentId) {
       return q(
         `SELECT ${BOOKING}, ${aideJson('a')} AS aide,
            (SELECT COALESCE(sum(c.amount), 0) FROM usr_booking_charges c
-            WHERE c.booking_id = b.booking_id AND c.status = 'approved') AS charges_total
+            WHERE c.booking_id = b.booking_id AND c.${BILLED}) AS charges_total,
+           (SELECT count(*)::int FROM usr_booking_offers o
+            WHERE o.booking_id = b.booking_id AND o.status = 'open') AS open_offers,
+           (SELECT count(*)::int FROM usr_booking_messages m
+            WHERE m.booking_id = b.booking_id AND m.aide_id = b.aide_id AND m.sender = 'aide') AS aide_messages
          FROM ${BOOKING_FROM} LEFT JOIN ${AIDES} a ON a.id = b.aide_id
          WHERE b.resident_id = $1 ORDER BY b.created_at DESC LIMIT 100`,
         [residentId],
@@ -356,7 +380,7 @@ export function pgStore(getDb) {
     async bookingDetail(residentId, id) {
       const booking = await get(q, id, residentId);
       if (!booking) return null;
-      const [aideRow, offers, charges, messages] = await Promise.all([
+      const [aideRow, offers, charges, messages, attachments] = await Promise.all([
         booking.aide_id
           ? one(`SELECT ${AIDE} FROM ${AIDES} a WHERE a.id = $1`, [booking.aide_id])
           : null,
@@ -366,9 +390,10 @@ export function pgStore(getDb) {
            WHERE o.booking_id = $1 ORDER BY o.created_at`,
           [id],
         ),
-        q(`SELECT ${CHARGE} FROM usr_booking_charges WHERE booking_id = $1 ORDER BY created_at`, [
-          id,
-        ]),
+        q(
+          `SELECT ${CHARGE} FROM usr_booking_charges WHERE booking_id = $1 AND ${BILLED} ORDER BY created_at`,
+          [id],
+        ),
         booking.aide_id
           ? q(
               `SELECT ${MESSAGE} FROM usr_booking_messages WHERE booking_id = $1 AND aide_id = $2
@@ -376,20 +401,46 @@ export function pgStore(getDb) {
               [id, booking.aide_id],
             )
           : [],
+        q(
+          `SELECT ${ATTACHMENT} FROM aide_booking_attachments WHERE booking_id = $1 ORDER BY created_at`,
+          [id],
+        ),
       ]);
-      return { booking, aide: aideRow, offers, charges, messages };
+      // The booked Manong's pass code at this condo, for the lobby guard (the gate pass).
+      const pass = booking.aide_id
+        ? await one(
+            `SELECT accreditation_pass_code AS code FROM aide_condominium_accreditations
+             WHERE aide_id = $1 AND condo_building_id = $2 AND accreditation_status = 'Accredited'`,
+            [booking.aide_id, booking.condo_id],
+          )
+        : null;
+      return {
+        booking,
+        aide: aideRow,
+        offers,
+        charges,
+        messages,
+        attachments,
+        gate_pass: pass?.code ?? null,
+      };
     },
-    // "Need faster arrival?": only while nobody is assigned, and only upward.
-    raiseOffer(residentId, id, price) {
-      return write(
-        q,
-        `UPDATE usr_bookings SET price_offer = $3
-         WHERE booking_id = $1 AND resident_id = $2 AND aide_id IS NULL AND status = ANY($4)
-           AND (price_offer IS NULL OR price_offer < $3) RETURNING booking_id`,
-        [id, residentId, price, OPEN],
+    // A request photo, while nobody is booked yet and fewer than `max` are saved.
+    // Returns the row, or null when the request is closed or full.
+    addAttachment(residentId, bookingId, path, max) {
+      return one(
+        `INSERT INTO aide_booking_attachments (booking_id, file_url)
+         SELECT booking_id, $3 FROM usr_bookings
+         WHERE booking_id = $1 AND resident_id = $2 AND status = ANY($4)
+           AND (SELECT count(*) FROM aide_booking_attachments a WHERE a.booking_id = $1) < $5
+         RETURNING ${ATTACHMENT}`,
+        [bookingId, residentId, path, OPEN, max],
       );
     },
-    // Takes one Manong's offer: he is assigned at his price, the other open offers expire.
+    removeAttachment(id) {
+      return q(`DELETE FROM aide_booking_attachments WHERE photo_id = $1`, [id]);
+    },
+    // The resident picks one Manong from the queue: he is booked at the resident's price (the minimum
+    // payment), and the rest of the queue expires.
     // Returns { booking } or { error: 'NOT_FOUND' | 'CLOSED' }.
     acceptOffer(residentId, bookingId, offerId) {
       return tx(async (t) => {
@@ -431,34 +482,24 @@ export function pgStore(getDb) {
       );
       return rows.length > 0;
     },
-    // U14: the resident approves or declines a pending extra charge.
-    decideCharge(residentId, bookingId, chargeId, approved) {
+    // Text, or a photo already uploaded to the chat-images bucket (attachment_url = its path).
+    addMessage({ booking_id, aide_id, sender, body = null, attachment_url = null }) {
       return one(
-        `UPDATE usr_booking_charges c SET status = $4 FROM usr_bookings b
-         WHERE c.booking_charge_id = $1 AND c.booking_id = $2 AND b.booking_id = c.booking_id
-           AND b.resident_id = $3 AND c.status = 'pending'
-         RETURNING ${CHARGE.split(', ')
-           .map((k) => `c.${k}`)
-           .join(', ')}`,
-        [chargeId, bookingId, residentId, approved ? 'approved' : 'declined'],
+        `INSERT INTO usr_booking_messages (booking_id, aide_id, sender, body, message_type, attachment_url)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${MESSAGE}`,
+        [booking_id, aide_id, sender, body, attachment_url ? 'IMAGE' : 'TEXT', attachment_url],
       );
     },
-    addMessage({ booking_id, aide_id, sender, body }) {
-      return one(
-        `INSERT INTO usr_booking_messages (booking_id, aide_id, sender, body) VALUES ($1, $2, $3, $4) RETURNING ${MESSAGE}`,
-        [booking_id, aide_id, sender, body],
-      );
-    },
-    // U16, U17: closes a completed booking with the rating, tip and payment method. Once only.
+    // U16, U17: closes a completed booking with the rating and payment method. Once only.
     // r.praise isn't stored: usr_booking_reviews has no column for it.
     saveReview(residentId, id, r) {
       return tx(async (t) => {
         const [row] = await t(
-          `INSERT INTO usr_booking_reviews (booking_id, rating, review, tip)
-           SELECT booking_id, $3, $4, $5 FROM usr_bookings
-           WHERE booking_id = $1 AND resident_id = $2 AND status = $6
+          `INSERT INTO usr_booking_reviews (booking_id, rating, review)
+           SELECT booking_id, $3, $4 FROM usr_bookings
+           WHERE booking_id = $1 AND resident_id = $2 AND status = $5
            ON CONFLICT (booking_id) DO NOTHING RETURNING booking_id`,
-          [id, residentId, r.rating, r.review ?? '', r.tip, S.COMPLETED],
+          [id, residentId, r.rating, r.review ?? '', S.COMPLETED],
         );
         if (!row) return null;
         if (r.payment_method)
@@ -488,6 +529,40 @@ export function pgStore(getDb) {
       );
     },
 
+    // Requests nobody is booked for end as Declined: on-demand ones older than `minutes`, scheduled
+    // ones whose start time has passed. Their open queue entries expire. A booked job that never
+    // started is Cancelled `staleHours` after its time. History says 'system'. Returns how many ended.
+    expireRequests(minutes, staleHours) {
+      return tx(
+        async (t) => {
+          const rows = await t(
+            `UPDATE usr_bookings SET status = $3 WHERE aide_id IS NULL AND (
+             (status = $1 AND created_at < now() - make_interval(mins => $4))
+             OR (status = $2 AND scheduled_for <= now()))
+           RETURNING booking_id`,
+            [S.REQUESTED, S.PENDING_CONFIRMATION, S.DECLINED, minutes],
+          );
+          const ids = rows.map((r) => r.booking_id);
+          if (ids.length)
+            await t(
+              `UPDATE usr_booking_offers SET status = 'expired' WHERE booking_id = ANY($1) AND status = 'open'`,
+              [ids],
+            );
+          const stale = staleHours
+            ? await t(
+                `UPDATE usr_bookings SET status = $3, cancel_reason = 'Expired: the job never started'
+                 WHERE aide_id IS NOT NULL AND status = ANY($1)
+                   AND coalesce(scheduled_for, created_at) < now() - make_interval(hours => $2)
+                 RETURNING booking_id`,
+                [ASSIGNED, staleHours, S.CANCELLED],
+              )
+            : [];
+          return ids.length + stale.length;
+        },
+        { role: 'system' },
+      );
+    },
+
     // ---------- mock aide side (npm run mock-aide) ----------
     // Every Manong, active or not; the page offers only active ones to act as.
     aideList() {
@@ -502,7 +577,9 @@ export function pgStore(getDb) {
     aideCreate(a) {
       return tx(async (t) => {
         const [{ id }] = await t(
-          `INSERT INTO aide_aides (first_name, last_name) VALUES ($1, $2) RETURNING aide_id AS id`,
+          // shortcut: main requires a birthdate the mock page doesn't ask for, so it gets a placeholder.
+          `INSERT INTO aide_aides (first_name, last_name, birthdate, is_active)
+           VALUES ($1, $2, '1990-01-01', true) RETURNING id`,
           [a.first_name, a.last_name],
         );
         await setAideLinks(t, id, a);
@@ -516,7 +593,7 @@ export function pgStore(getDb) {
         const [row] = await t(
           `UPDATE aide_aides SET is_active = COALESCE($2, is_active), first_name = COALESCE($3, first_name),
              last_name = COALESCE($4, last_name)
-           WHERE aide_id = $1 RETURNING aide_id`,
+           WHERE id = $1 RETURNING id`,
           [id, a.is_active ?? null, a.first_name ?? null, a.last_name ?? null],
         );
         if (!row) return null;
@@ -538,7 +615,7 @@ export function pgStore(getDb) {
          ORDER BY b.created_at DESC LIMIT 50`,
       );
       const ids = bookings.map((b) => b.id);
-      const [offers, charges, messages, history] = await Promise.all([
+      const [offers, charges, messages, history, attachments] = await Promise.all([
         q(
           `SELECT ${OFFER} FROM usr_booking_offers WHERE booking_id = ANY($1) ORDER BY created_at`,
           [ids],
@@ -556,6 +633,10 @@ export function pgStore(getDb) {
            FROM usr_booking_status_history WHERE booking_id = ANY($1) ORDER BY changed_at`,
           [ids],
         ),
+        q(
+          `SELECT ${ATTACHMENT} FROM aide_booking_attachments WHERE booking_id = ANY($1) ORDER BY created_at`,
+          [ids],
+        ),
       ]);
       const of = (rows, id) => rows.filter((r) => r.booking_id === id);
       return bookings.map((b) => ({
@@ -564,26 +645,58 @@ export function pgStore(getDb) {
         charges: of(charges, b.id),
         messages: of(messages, b.id),
         history: of(history, b.id),
+        attachments: of(attachments, b.id),
       }));
     },
-    // Clean sweep: deletes every booking of every resident; offers, chat, charges, reviews and history
-    // go with them (ON DELETE CASCADE). Residents, addresses, aides and the catalogue stay. Returns how many.
-    async aideDeleteAllBookings() {
-      const [{ n }] = await q(
-        `WITH d AS (DELETE FROM usr_bookings RETURNING 1) SELECT count(*)::int AS n FROM d`,
+    // Clean sweep: deletes every booking of every resident; offers, chat, charges, photos, reviews and
+    // history go with them (ON DELETE CASCADE), and payments are deleted first. A paid non-cash job
+    // has an admin disbursement that blocks deleting it (ON DELETE RESTRICT, and user_side can't
+    // remove it), so those are kept. Residents, addresses, aides and the catalogue stay.
+    // shortcut: one booking at a time (two queries each); fine for a test DB of a few hundred.
+    aideDeleteAllBookings() {
+      return tx(async (t) => {
+        const ids = (await t(`SELECT booking_id FROM usr_bookings`)).map((r) => r.booking_id);
+        let deleted = 0;
+        for (const id of ids) {
+          await t('SAVEPOINT one');
+          try {
+            await t(`DELETE FROM usr_payments WHERE booking_id = $1`, [id]);
+            await t(`DELETE FROM usr_bookings WHERE booking_id = $1`, [id]);
+            await t('RELEASE SAVEPOINT one');
+            deleted++;
+          } catch (e) {
+            if (e.code !== '23503') throw e; // foreign_key_violation: an admin record keeps it
+            await t('ROLLBACK TO SAVEPOINT one');
+          }
+        }
+        return { deleted, kept: ids.length - deleted };
+      });
+    },
+    // The booked Manong marks his finished job paid: one 'paid' payment for the bill's total, in the
+    // method the resident chose. Returns the payment, or null if it isn't his completed job or is paid.
+    aideMarkPaid(id, aideId) {
+      return one(
+        `INSERT INTO usr_payments (booking_id, resident_id, amount, payment_method, payment_status)
+         SELECT v.booking_id, v.resident_id, v.total_amount, coalesce(v.payment_method, 'cash'), 'paid'
+         FROM usr_bookings_v v
+         WHERE v.booking_id = $1 AND v.aide_id = $2 AND v.status = $3
+           AND NOT EXISTS (SELECT 1 FROM usr_payments p WHERE p.booking_id = v.booking_id AND p.payment_status = 'paid')
+         RETURNING payment_id AS id, booking_id, payment_status::text, amount, payment_method::text, paid_at`,
+        [id, aideId, S.COMPLETED],
       );
-      return n;
     },
     aideFindBooking(id) {
       return get(q, id);
     },
-    // One answer per Manong per open request. Returns null if he already answered or it closed.
-    aideMakeOffer(bookingId, aideId, price, kind) {
+    // The Manong accepts and joins the queue at the resident's price (kind 'accept'; no counters).
+    // Returns null if he is already queued or the request closed.
+    aideMakeOffer(bookingId, aideId) {
       return one(
         `INSERT INTO usr_booking_offers (booking_id, aide_id, price, kind)
-         SELECT booking_id, $2, $3, $4 FROM usr_bookings WHERE booking_id = $1 AND aide_id IS NULL AND status = ANY($5)
+         SELECT booking_id, $2, coalesce(price_offer, base_price), 'accept' FROM usr_bookings
+         WHERE booking_id = $1 AND aide_id IS NULL AND status = ANY($3)
          ON CONFLICT (booking_id, aide_id) DO NOTHING RETURNING ${OFFER}`,
-        [bookingId, aideId, price, kind, OPEN],
+        [bookingId, aideId, OPEN],
       );
     },
     // On the way (with ETA) or arrived: real statuses in the database. Only the assigned Manong,
@@ -601,7 +714,7 @@ export function pgStore(getDb) {
       );
     },
     // The assigned Manong backs out before starting: the request opens again, with the other
-    // Manongs' offers back in play. His extra charges are voided so they never reach the next bill.
+    // Manongs' offers back in play. He can't have charges yet: those come after the job starts.
     aideWithdraw(id, aideId) {
       return tx(async (t) => {
         const [row] = await t(
@@ -616,33 +729,66 @@ export function pgStore(getDb) {
            WHERE booking_id = $1 AND (aide_id = $2 OR status = 'expired')`,
           [id, aideId],
         );
-        await t(
-          `UPDATE usr_booking_charges SET status = 'void'
-           WHERE booking_id = $1 AND aide_id = $2 AND status IN ('pending', 'approved')`,
-          [id, aideId],
-        );
         return get(t, id);
       }, aide(aideId));
     },
+    // Parts and extra work, logged once the job has started (In Progress or Billing). No approval.
     aideAddCharge(id, aideId, { label, amount }) {
       return one(
-        `INSERT INTO usr_booking_charges (booking_id, aide_id, label, amount)
-         SELECT booking_id, aide_id, $3, $4 FROM usr_bookings WHERE booking_id = $1 AND aide_id = $2 AND status = ANY($5)
+        `INSERT INTO usr_booking_charges (booking_id, label, amount, status)
+         SELECT booking_id, $3, $4, 'approved' FROM usr_bookings WHERE booking_id = $1 AND aide_id = $2 AND status = ANY($5)
          RETURNING ${CHARGE}`,
-        [id, aideId, label, amount, [...ASSIGNED, S.IN_PROGRESS]],
+        [id, aideId, label, amount, [S.IN_PROGRESS, S.BILLING]],
       );
     },
-    // Only from the status the aide saw, so a resident's cancel in between wins.
-    aideSetStatus(id, from, to, aideId = null) {
+    // Only from the status the aide saw, so a resident's cancel in between wins. `report` (what he
+    // did) is saved when given; main requires one before Billing.
+    aideSetStatus(id, from, to, aideId = null, report = null) {
       return tx(
         (t) =>
           write(
             t,
-            `UPDATE usr_bookings SET status = $3 WHERE booking_id = $1 AND status = ANY($2) RETURNING booking_id`,
-            [id, dbStates([from]), to],
+            `UPDATE usr_bookings SET status = $3, report = COALESCE($4, report)
+             WHERE booking_id = $1 AND status = ANY($2) RETURNING booking_id`,
+            [id, dbStates([from]), to, report],
           ),
         aide(aideId),
       );
+    },
+    // A charge logged by mistake: void, never deleted, so the bill's history stays. His job only,
+    // while it is In Progress or Billing.
+    aideVoidCharge(bookingId, chargeId, aideId) {
+      return one(
+        `UPDATE usr_booking_charges c SET status = 'void' FROM usr_bookings b
+         WHERE c.booking_charge_id = $2 AND c.booking_id = $1 AND b.booking_id = c.booking_id
+           AND b.aide_id = $3 AND b.status = ANY($4) AND c.${BILLED}
+         RETURNING c.booking_charge_id AS id, c.booking_id, c.label, c.amount, c.status, c.created_at`,
+        [bookingId, chargeId, aideId, [S.IN_PROGRESS, S.BILLING]],
+      );
+    },
+    // Every booking the Manong holds or held, or is queued for (Team 2's A10, A17, A18), newest first.
+    // offer_status is his queue entry's status, if he has one.
+    aideJobs(aideId) {
+      return q(
+        `SELECT ${BOOKING}, r.full_name AS resident_name, v.total_amount, v.started_at, v.completed_at,
+           o.status AS offer_status
+         FROM ${BOOKING_FROM} JOIN usr_residents r ON r.resident_id = b.resident_id
+         JOIN usr_bookings_v v ON v.booking_id = b.booking_id
+         LEFT JOIN usr_booking_offers o ON o.booking_id = b.booking_id AND o.aide_id = $1
+         WHERE b.aide_id = $1 OR o.aide_id IS NOT NULL
+         ORDER BY coalesce(b.scheduled_for, b.created_at) DESC LIMIT 500`,
+        [aideId],
+      );
+    },
+    // The Manong leaves these requests' queues (A08 for a request he joined, or because he was booked
+    // for a job at the same time). Only open entries. Returns how many he left.
+    async aideLeaveQueue(aideId, bookingIds) {
+      const rows = await q(
+        `UPDATE usr_booking_offers SET status = 'withdrawn'
+         WHERE aide_id = $1 AND booking_id = ANY($2) AND status = 'open' RETURNING booking_offer_id`,
+        [aideId, bookingIds],
+      );
+      return rows.length;
     },
   };
 }

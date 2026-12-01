@@ -26,16 +26,21 @@ export async function verifyPassword(password, stored) {
 const sign = (data, secret) => createHmac('sha256', secret).update(data).digest('base64url');
 export const TOKEN_TTL = 7 * 24 * 60 * 60; // 7 days (PRD-UO1)
 
-export function signToken(sub, secret, now = Math.floor(Date.now() / 1000)) {
+const signJwt = (payload, secret) => {
   const head = b64(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
-  const body = b64(
-    JSON.stringify({ sub, role: 'resident', purpose: 'access', iat: now, exp: now + TOKEN_TTL }),
-  );
+  const body = b64(JSON.stringify(payload));
   return `${head}.${body}.${sign(`${head}.${body}`, secret)}`;
+};
+
+export function signToken(sub, secret, now = Math.floor(Date.now() / 1000)) {
+  return signJwt(
+    { sub, role: 'resident', purpose: 'access', iat: now, exp: now + TOKEN_TTL },
+    secret,
+  );
 }
 
-// Returns the payload, or null for anything that is not a valid, unexpired access token.
-export function verifyToken(token, secret, now = Math.floor(Date.now() / 1000)) {
+// The payload of a token this server signed and that has not expired, or null.
+function readJwt(token, secret, now) {
   const [head, body, sig, extra] = String(token).split('.');
   if (!head || !body || !sig || extra !== undefined) return null;
   const want = Buffer.from(sign(`${head}.${body}`, secret));
@@ -45,10 +50,26 @@ export function verifyToken(token, secret, now = Math.floor(Date.now() / 1000)) 
     // The header is checked too, so a token made for another algorithm is never accepted.
     if (JSON.parse(Buffer.from(head, 'base64url')).alg !== 'HS256') return null;
     const p = JSON.parse(Buffer.from(body, 'base64url'));
-    return p.purpose === 'access' && typeof p.sub === 'string' && p.exp > now ? p : null;
+    return p.exp > now ? p : null;
   } catch {
     return null;
   }
+}
+
+// Returns the payload, or null for anything that is not a valid, unexpired access token.
+export function verifyToken(token, secret, now = Math.floor(Date.now() / 1000)) {
+  const p = readJwt(token, secret, now);
+  return p?.purpose === 'access' && typeof p.sub === 'string' ? p : null;
+}
+
+// Google sign-up: proves Google verified this email, for 15 minutes, while the person adds a mobile
+// number. Its purpose differs, so it never works as an access token.
+export function signSignupToken(email, name, secret, now = Math.floor(Date.now() / 1000)) {
+  return signJwt({ purpose: 'google_signup', email, name, iat: now, exp: now + 15 * 60 }, secret);
+}
+export function verifySignupToken(token, secret, now = Math.floor(Date.now() / 1000)) {
+  const p = readJwt(token, secret, now);
+  return p?.purpose === 'google_signup' && typeof p.email === 'string' ? p : null;
 }
 
 // One stored form per number, or 0917... and +63917... would both pass the UNIQUE check.

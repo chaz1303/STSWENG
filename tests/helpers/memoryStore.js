@@ -58,11 +58,14 @@ export function memoryStore() {
   const offers = [];
   const charges = [];
   const messages = [];
+  const attachments = [];
   const without = (key) => (row) =>
     Object.fromEntries(Object.entries(row).filter(([k]) => k !== key));
   const pub = without('password_hash');
   const own = without('resident_id');
   const now = () => new Date().toISOString();
+  // Residents and totals see only approved charges, like the SQL.
+  const billed = (id) => charges.filter((c) => c.booking_id === id && c.status === 'approved');
   const mine = (resident_id) =>
     units.filter((u) => u.resident_id === resident_id && !u.is_archived);
   const unitOut = (u) => {
@@ -183,7 +186,8 @@ export function memoryStore() {
         aide_status: null,
         eta_minutes: null,
         reviewed_at: null,
-        tip: null,
+        payment_status: null,
+        report: null,
         ...b,
         address: formatUnitAddress(unitOut(units.find((u) => u.id === b.unit_id))),
         condo_id: units.find((u) => u.id === b.unit_id).condo_building_id,
@@ -200,9 +204,11 @@ export function memoryStore() {
         .map((b) => ({
           ...own(b),
           aide: aideById(b.aide_id),
-          charges_total: charges
-            .filter((c) => c.booking_id === b.id && c.status === 'approved')
-            .reduce((a, c) => a + c.amount, 0),
+          charges_total: billed(b.id).reduce((a, c) => a + c.amount, 0),
+          open_offers: offers.filter((o) => o.booking_id === b.id && o.status === 'open').length,
+          aide_messages: messages.filter(
+            (m) => m.booking_id === b.id && m.aide_id === b.aide_id && m.sender === 'aide',
+          ).length,
         }));
     },
     async bookingDetail(resident_id, id) {
@@ -214,16 +220,11 @@ export function memoryStore() {
         offers: offers
           .filter((o) => o.booking_id === id)
           .map((o) => ({ ...o, aide: aideById(o.aide_id) })),
-        charges: charges.filter((c) => c.booking_id === id),
+        charges: billed(id),
         messages: messages.filter((m) => m.booking_id === id && m.aide_id === b.aide_id),
+        attachments: attachments.filter((a) => a.booking_id === id),
+        gate_pass: null,
       };
-    },
-    async raiseOffer(resident_id, id, price) {
-      const b = bookings.find((x) => x.id === id && x.resident_id === resident_id);
-      if (!b || b.aide_id || !OPEN.includes(b.status) || (b.price_offer ?? -1) >= price)
-        return null;
-      b.price_offer = price;
-      return own(b);
     },
     async acceptOffer(resident_id, bookingId, offerId) {
       const b = bookings.find((x) => x.id === bookingId && x.resident_id === resident_id);
@@ -247,15 +248,9 @@ export function memoryStore() {
       o.status = 'declined';
       return true;
     },
-    async decideCharge(resident_id, bookingId, chargeId, approved) {
-      const b = bookings.find((x) => x.id === bookingId && x.resident_id === resident_id);
-      const c = b && charges.find((x) => x.id === chargeId && x.booking_id === bookingId);
-      if (!c || c.status !== 'pending') return null;
-      c.status = approved ? 'approved' : 'declined';
-      return c;
-    },
-    async addMessage(m) {
-      const row = { id: randomUUID(), ...m, created_at: now() };
+    async addMessage({ body = null, attachment_url = null, ...m }) {
+      const type = attachment_url ? 'IMAGE' : 'TEXT';
+      const row = { id: randomUUID(), ...m, body, type, attachment_url, created_at: now() };
       messages.push(row);
       return row;
     },
@@ -280,6 +275,32 @@ export function memoryStore() {
       b.status = to;
       if (cancelReason) b.cancel_reason = cancelReason;
       return own(b);
+    },
+
+    async expireRequests(minutes, staleHours) {
+      const cutoff = Date.now() - minutes * 60 * 1000;
+      const ended = bookings.filter(
+        (b) =>
+          !b.aide_id &&
+          ((b.status === 'Requested' && Date.parse(b.created_at) < cutoff) ||
+            (b.status === 'Pending Confirmation' && Date.parse(b.scheduled_for) <= Date.now())),
+      );
+      for (const b of ended) {
+        b.status = 'Declined';
+        for (const o of offers)
+          if (o.booking_id === b.id && o.status === 'open') o.status = 'expired';
+      }
+      const stale = staleHours
+        ? bookings.filter(
+            (b) =>
+              b.aide_id &&
+              ASSIGNED.includes(b.status) &&
+              Date.parse(b.scheduled_for ?? b.created_at) < Date.now() - staleHours * 3600000,
+          )
+        : [];
+      for (const b of stale)
+        Object.assign(b, { status: 'Cancelled', cancel_reason: 'Expired: the job never started' });
+      return ended.length + stale.length;
     },
 
     async aideList() {
@@ -321,20 +342,52 @@ export function memoryStore() {
           offers: of(offers),
           charges: of(charges),
           messages: of(messages),
+          attachments: of(attachments),
           history: [], // the status history is written by a database trigger
         };
       });
     },
+    // No admin disbursements here, so nothing is kept.
     async aideDeleteAllBookings() {
       const n = bookings.length;
-      for (const rows of [bookings, offers, charges, messages]) rows.splice(0);
-      return n;
+      for (const rows of [bookings, offers, charges, messages, attachments]) rows.splice(0);
+      return { deleted: n, kept: 0 };
     },
-    async aideMakeOffer(booking_id, aide_id, price, kind) {
+    async aideMarkPaid(id, aide_id) {
+      const b = bookings.find((x) => x.id === id && x.aide_id === aide_id);
+      if (!b || b.status !== 'Completed' || b.payment_status === 'paid') return null;
+      b.payment_status = 'paid';
+      const extra = billed(id).reduce((s, c) => s + c.amount, 0);
+      return {
+        id: randomUUID(),
+        booking_id: id,
+        payment_status: 'paid',
+        amount: (b.agreed_price ?? b.base_price) + extra,
+        payment_method: b.payment_method ?? 'cash',
+        paid_at: now(),
+      };
+    },
+    async addAttachment(resident_id, booking_id, file_url, max) {
+      const b = bookings.find((x) => x.id === booking_id && x.resident_id === resident_id);
+      const count = attachments.filter((a) => a.booking_id === booking_id).length;
+      if (!b || !OPEN.includes(b.status) || count >= max) return null;
+      const row = { id: randomUUID(), booking_id, file_url, created_at: now() };
+      attachments.push(row);
+      return row;
+    },
+    async removeAttachment(id) {
+      attachments.splice(
+        attachments.findIndex((a) => a.id === id),
+        1,
+      );
+    },
+    // Joins the queue at the resident's price, like the SQL (no counters).
+    async aideMakeOffer(booking_id, aide_id) {
       const b = bookings.find((x) => x.id === booking_id);
       if (!b || b.aide_id || !OPEN.includes(b.status)) return null;
       if (offers.some((o) => o.booking_id === booking_id && o.aide_id === aide_id)) return null;
-      const row = { id: randomUUID(), booking_id, aide_id, price, kind, status: 'open' };
+      const price = b.price_offer ?? b.base_price;
+      const row = { id: randomUUID(), booking_id, aide_id, price, kind: 'accept', status: 'open' };
       offers.push(row);
       return row;
     },
@@ -358,31 +411,53 @@ export function memoryStore() {
         if (o.aide_id === aide_id) o.status = 'withdrawn';
         else if (o.status === 'expired') o.status = 'open';
       }
-      charges
-        .filter(
-          (c) =>
-            c.booking_id === id &&
-            c.aide_id === aide_id &&
-            ['pending', 'approved'].includes(c.status),
-        )
-        .forEach((c) => (c.status = 'void'));
       return own(b);
     },
     async aideAddCharge(id, aide_id, { label, amount }) {
       const b = bookings.find((x) => x.id === id && x.aide_id === aide_id);
-      if (!b || ![...ASSIGNED, 'In Progress'].includes(b.status)) return null;
-      const row = { id: randomUUID(), booking_id: id, aide_id, label, amount, status: 'pending' };
+      if (!b || !['In Progress', 'Billing'].includes(b.status)) return null;
+      const row = { id: randomUUID(), booking_id: id, label, amount, status: 'approved' };
       charges.push(row);
       return row;
+    },
+    async aideVoidCharge(booking_id, charge_id, aide_id) {
+      const b = bookings.find((x) => x.id === booking_id && x.aide_id === aide_id);
+      const c = charges.find((x) => x.id === charge_id && x.booking_id === booking_id);
+      if (!b || !c || c.status !== 'approved' || !['In Progress', 'Billing'].includes(b.status))
+        return null;
+      c.status = 'void';
+      return c;
+    },
+    async aideJobs(aide_id) {
+      return bookings
+        .filter(
+          (b) =>
+            b.aide_id === aide_id ||
+            offers.some((o) => o.booking_id === b.id && o.aide_id === aide_id),
+        )
+        .map((b) => ({
+          ...own(b),
+          offer_status:
+            offers.find((o) => o.booking_id === b.id && o.aide_id === aide_id)?.status ?? null,
+          total_amount: (b.agreed_price ?? 0) + billed(b.id).reduce((a, c) => a + c.amount, 0),
+        }));
+    },
+    async aideLeaveQueue(aide_id, bookingIds) {
+      const mine = offers.filter(
+        (o) => o.aide_id === aide_id && bookingIds.includes(o.booking_id) && o.status === 'open',
+      );
+      mine.forEach((o) => (o.status = 'withdrawn'));
+      return mine.length;
     },
     async aideFindBooking(id) {
       const b = bookings.find((x) => x.id === id);
       return b ? own(b) : null;
     },
-    async aideSetStatus(id, from, to) {
+    async aideSetStatus(id, from, to, aide_id, report = null) {
       const b = bookings.find((x) => x.id === id && x.status === from);
       if (!b) return null;
       b.status = to;
+      if (report) b.report = report;
       return own(b);
     },
   };

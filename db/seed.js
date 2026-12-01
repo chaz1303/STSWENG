@@ -1,5 +1,6 @@
 // Creates or updates the demo residents, each with a saved unit at the accredited condo, so they can
-// book right away. Run with `npm run seed` after db/schema.sql.
+// book right away, and the 12 stand-in Manongs. Run with `npm run seed` after db/schema.sql and
+// migration 008.
 // They share one password, DEMO_PASSWORD from .env (see .env.example), never from this file or the repo.
 // The numbers are made up and marked verified, so no SMS is ever sent to them.
 import { getDb } from '../src/server/db.js';
@@ -13,9 +14,55 @@ const RESIDENTS = [
   { full_name: 'Enzo Santos', email: 'enzo.demo@example.com', mobile_number: '09175550142' },
 ];
 
+// The stand-in Manongs (DC names, migration 005), each with his services, accredited at Avida.
+const MANONGS = [
+  ['Hal', 'Jordan', ['Plumbing', 'Electrical'], 4.9, 342],
+  ['Arthur', 'Curry', ['Plumbing'], 4.8, 128],
+  ['Barry', 'Allen', ['Plumbing'], 4.7, 86],
+  ['Victor', 'Stone', ['Electrical'], 4.8, 154],
+  ['James', 'Gordon', ['Cleaning'], 4.9, 210],
+  ['Barbara', 'Gordon', ['Cleaning'], 4.8, 176],
+  ['Oliver', 'Queen', ['Locks'], 4.9, 301],
+  ['Selina', 'Kyle', ['Locks'], 4.6, 92],
+  ['John', 'Jones', ['Repairs'], 4.7, 164],
+  ['Ted', 'Kord', ['Repairs'], 4.8, 118],
+  ['Wally', 'West', ['Moving'], 4.8, 240],
+  ['Roy', 'Harper', ['Moving'], 4.7, 133],
+];
+
+// `node --env-file=.env db/seed.js --enzo`: only the debug account, for main (shared with Team 2),
+// where the stand-in Manongs must not be added to their aide tables.
+const enzoOnly = process.argv.includes('--enzo');
 const db = getDb();
 try {
-  for (const r of RESIDENTS) {
+  for (const [first, last, services, rating, jobs] of enzoOnly ? [] : MANONGS) {
+    // Keyed on the name; a Manong who already exists is left as he is.
+    // shortcut: main's aide_aides requires a birthdate; the stand-ins get a placeholder.
+    const {
+      rows: [aide],
+    } = await db.query(
+      `WITH found AS (SELECT id FROM aide_aides WHERE first_name = $1 AND last_name = $2),
+            made AS (INSERT INTO aide_aides (first_name, last_name, birthdate, is_active, rating, jobs_count)
+                     SELECT $1, $2, '1990-01-01', true, $3, $4 WHERE NOT EXISTS (SELECT 1 FROM found) RETURNING id)
+       SELECT id FROM found UNION ALL SELECT id FROM made`,
+      [first, last, rating, jobs],
+    );
+    await db.query(
+      `INSERT INTO aide_aides_service_categories (aide_id, service_category_id)
+       SELECT $1, service_category_id FROM aide_service_categories WHERE name = ANY($2)
+       ON CONFLICT DO NOTHING`,
+      [aide.id, services],
+    );
+    await db.query(
+      `INSERT INTO aide_condominium_accreditations (aide_id, condo_building_id, accreditation_status)
+       SELECT $1, condo_building_id, 'Accredited' FROM usr_condominiums WHERE name = 'Avida Towers Prime Taft'
+       ON CONFLICT (aide_id, condo_building_id) DO NOTHING`,
+      [aide.id],
+    );
+  }
+  if (!enzoOnly) console.log(`Ready: ${MANONGS.length} Manongs`);
+
+  for (const r of enzoOnly ? RESIDENTS.filter((x) => x.full_name === 'Enzo Santos') : RESIDENTS) {
     const { value, fields } = validateRegister({ ...r, password: process.env.DEMO_PASSWORD });
     if (fields) {
       console.error(`Set a valid DEMO_PASSWORD in .env first.`, fields);
