@@ -105,7 +105,7 @@ const CAT3 = {
   repairs: {
     q: 'What needs repairing?', issue: 'Issue', crew: 'Manong', def: 's',
     note: 'Prices are fixed. If parts are needed, Manong gives you a quote first.',
-    tiers: { q: T('Small fix', 'e.g. Hinge or shelf', 400, 'Base charge'), s: T('Standard repair', 'e.g. Door, cabinet or wall', 700, 'Most booked', 1), m: T('Painting', 'e.g. One wall, no paint', 1800, 'Starting price') },
+    tiers: { q: T('Small fix', 'e.g. Hinge or shelf', 400, 'Base charge'), s: T('Standard repair', 'e.g. Door, cabinet or wall', 700, 'Most booked', 1), m: T('Major repair', 'e.g. Installation, door or wall rebuild', 1800, 'Starting price') },
     chips: 'Add a symptom', symptoms: ['Door', 'Cabinet', 'Wall patch', 'Furniture', 'Window'],
     ph: 'e.g. the cabinet door hinge came off', extra: [], part: ['Hinges (pair)', 140, 'Old hinges are rusted.'],
   },
@@ -1652,7 +1652,7 @@ S['a-thanks'] = () => {
   return `${statusBar()}<div class="f4thx"><div class="f4thxtop"><img src="${A}illo-manong.png" alt="" /></div>
     <div class="f4thxsheet"><small class="f4kick">Job complete</small><h1>Salamat, Enzo</h1><p>${m.first} finished your ${tA().name.toLowerCase()} job. We sent the receipt to enzo@email.com.</p>
       <div class="kv"><div><span>Manong</span><span>${m.name}</span></div><div><span>Your rating</span><span>${'★'.repeat(st.stars || 5)}</span></div>${st.tip ? `<div><span>Tip</span><span>${peso(st.tip)}</span></div>` : ''}<div><span>Total paid</span><b>${peso(totalA() + part)}</b></div></div>
-      <button class="abtn center" data-act="home">Back to home</button><button class="f4txt" data-act="receipt">${ic('download')}Download e-receipt</button></div></div>${homeBar}`;
+      <button class="abtn center" data-act="home">Back to home</button><button class="f4txt" data-act="receipt">${ic('download')}View or print e-receipt</button></div></div>${homeBar}`;
 };
 
 // ---------- tab pages ----------
