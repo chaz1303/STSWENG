@@ -300,3 +300,64 @@ describe('everything else', () => {
     expect(JSON.stringify(res.body)).not.toContain('db down');
   });
 });
+
+describe('Google sign-in (open item 40)', () => {
+  const gApp = (email) =>
+    createApp({
+      store,
+      secret: () => SECRET,
+      authLimit: 1000,
+      googleClientId: 'cid',
+      exchangeGoogleCode: async (code) => (code === 'good' ? { email, name: 'Gina Google' } : null),
+    });
+  const callback = (a, state, cookie) =>
+    request(a)
+      .get(`/api/auth/google/callback?code=good&state=${state}`)
+      .set('Cookie', `g_state=${cookie}`);
+
+  it('is off without a client id', async () => {
+    expect((await request(app).get('/api/auth/google')).status).toBe(503);
+  });
+  it('sends the browser to Google with a state cookie', async () => {
+    const res = await request(gApp('x')).get('/api/auth/google');
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toMatch(/^https:\/\/accounts\.google\.com\/.*client_id=cid/);
+    expect(res.headers['set-cookie'][0]).toMatch(/g_state=.+HttpOnly/);
+  });
+  it('signs in the resident with that email and rejects a wrong state', async () => {
+    await register(juan);
+    const a = gApp('juan@example.com');
+    expect((await callback(a, 'abc', 'xyz')).headers.location).toBe('/#google_error=failed');
+    const ok = (await callback(a, 'abc', 'abc')).headers.location;
+    const token = new URLSearchParams(ok.slice(2)).get('google_token');
+    expect((await request(a).get('/api/me').set(as(token))).body.resident.email).toBe(juan.email);
+  });
+  it('signs up someone new with their Google email and a mobile number', async () => {
+    const a = gApp('gina@example.com');
+    const loc = new URLSearchParams((await callback(a, 's', 's')).headers.location.slice(2));
+    expect(loc.get('email')).toBe('gina@example.com');
+    expect(loc.get('name')).toBe('Gina Google');
+    const signup_token = loc.get('google_signup');
+    // The sign-up token is not an access token.
+    expect((await request(a).get('/api/me').set(as(signup_token))).status).toBe(401);
+    const reg = (body) => request(a).post('/api/auth/google/register').send(body);
+    expect(
+      (await reg({ signup_token: 'x', full_name: 'Gina', mobile_number: '09171112222' })).status,
+    ).toBe(401);
+    expect(
+      (await reg({ signup_token, full_name: 'Gina' })).body.error.fields.mobile_number,
+    ).toBeTruthy();
+    const res = await reg({
+      signup_token,
+      full_name: 'Gina Google',
+      mobile_number: '0917 111 2222',
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.resident).toMatchObject({
+      email: 'gina@example.com',
+      mobile_number: '+639171112222',
+    });
+    // Next time Google signs her straight in.
+    expect((await callback(a, 's', 's')).headers.location).toMatch(/^\/#google_token=/);
+  });
+});

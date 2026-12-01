@@ -1,4 +1,4 @@
-// Offers, the job after acceptance, and the debug sign-in, against the in-memory store.
+// Offers and the job after acceptance, against the in-memory store.
 import { beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../src/server/app.js';
@@ -427,26 +427,6 @@ describe('DELETE /api/mock-aide/bookings (clean sweep)', () => {
     expect(
       (await request(off).delete('/api/mock-aide/bookings').send({ confirm: 'DELETE' })).status,
     ).toBe(404);
-  });
-});
-
-describe('POST /api/auth/google-debug', () => {
-  it('signs in as the demo resident Enzo Santos, or says the account is missing', async () => {
-    expect((await request(app).post('/api/auth/google-debug')).status).toBe(404);
-    await request(app)
-      .post('/api/auth/register')
-      .send({
-        ...juan,
-        email: 'enzo.demo@example.com',
-        mobile_number: '0917 555 0142',
-        full_name: 'Enzo Santos',
-      });
-    const res = await request(app).post('/api/auth/google-debug');
-    expect(res.body.resident.full_name).toBe('Enzo Santos');
-    const me = await request(app)
-      .get('/api/me')
-      .set({ Authorization: `Bearer ${res.body.token}` });
-    expect(me.body.resident.email).toBe('enzo.demo@example.com');
   });
 });
 

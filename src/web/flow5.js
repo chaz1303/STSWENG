@@ -13,6 +13,9 @@ const is5 = () => st.variant === 'f5';
 // The page opens as the Flow 5 app: no side panel, no other flows, and the 375 x 812 frame scaled to fill
 // the screen. Add ?lab to the address to get the prototype picker with Flows 1 to 5 and the Simulate buttons.
 const APP5 = !new URLSearchParams(location.search).has('lab');
+// Back from Google sign-in (/api/auth/google/callback). Read before onlyF5 below swaps the hash out,
+// which also drops the token from the address and history.
+const G5 = new URLSearchParams(location.hash.slice(1));
 if (APP5) {
   let fitW = 0;
   const fit = () => {
@@ -137,8 +140,8 @@ S['a-otp'] = () => `<div class="f5auth f5otp">${statusBar(true)}${otpHead5('')}
 S['a-signup'] = () => `<div class="f5auth f5otp">${statusBar(true)}${otpHead5('Let’s Get Started')}
   <div class="f5reg" id="regForm">
     <label for="f5rn">Full Name</label><input id="f5rn" data-model="regName" value="${esc(st.regName)}" placeholder="Juan Dela Cruz" autocomplete="name" />
-    <label for="f5re">Email</label><input id="f5re" data-model="regEmail" type="email" value="${esc(st.regEmail)}" placeholder="name@email.com" autocomplete="email" />
-    <label for="f5rp">Password</label><input id="f5rp" data-model="regPw" type="password" value="${esc(st.regPw)}" placeholder="8+ characters, A-Z, 0-9, symbol" autocomplete="new-password" />
+    <label for="f5re">Email</label><input id="f5re" data-model="regEmail" type="email" value="${esc(st.regEmail)}" placeholder="name@email.com" autocomplete="email" ${st.gSignup ? 'readonly' : ''} />
+    ${st.gSignup ? '<p class="f5sms" style="position:static;margin:10px 0 0">You’ll sign in with Google, so no password is needed.</p>' : `<label for="f5rp">Password</label><input id="f5rp" data-model="regPw" type="password" value="${esc(st.regPw)}" placeholder="8+ characters, A-Z, 0-9, symbol" autocomplete="new-password" />`}
     ${st.authErr ? `<p class="f5err" style="position:static;margin:10px 0 0" role="alert">${esc(st.authErr)}</p>` : ''}</div>
   <p class="f5sms" style="top:428px">Mobile number <b>+63 ${fmtPh5(st.phoneNum)}</b></p>
   <button class="f5next" data-act="register5" ${st.busy ? 'disabled' : ''}>${st.busy ? 'Creating…' : 'Create account'}</button></div>${homeBar}`;
@@ -366,7 +369,7 @@ Object.assign(ACT, {
   register5() {
     const pw = st.regPw;
     st.authErr = st.regName.trim().length < 2 ? 'Enter your full name.' : !/^\S+@\S+\.\S+$/.test(st.regEmail.trim()) ? 'Enter a valid email address.'
-      : pw.length < 8 || !/[A-Z]/.test(pw) || !/\d/.test(pw) || !/[^A-Za-z0-9]/.test(pw) ? 'Use at least 8 characters with an uppercase letter, a number and a special character.' : '';
+      : st.gSignup ? '' : pw.length < 8 || !/[A-Z]/.test(pw) || !/\d/.test(pw) || !/[^A-Za-z0-9]/.test(pw) ? 'Use at least 8 characters with an uppercase letter, a number and a special character.' : '';
     if (st.authErr) {
       render();
       return shake('#regForm');
@@ -381,9 +384,12 @@ Object.assign(ACT, {
     };
     st.busy = true;
     render();
-    api5('POST', '/auth/register', { full_name: st.regName, email: st.regEmail, mobile_number: '+63' + mob, password: pw }).then(({ token, resident }) => {
+    const req = st.gSignup
+      ? api5('POST', '/auth/google/register', { signup_token: st.gSignup, full_name: st.regName, mobile_number: '+63' + mob })
+      : api5('POST', '/auth/register', { full_name: st.regName, email: st.regEmail, mobile_number: '+63' + mob, password: pw });
+    req.then(({ token, resident }) => {
       saveToken5(token);
-      Object.assign(st, { user: resident, api: true, busy: false, guest: false, regPw: '' });
+      Object.assign(st, { user: resident, api: true, busy: false, guest: false, regPw: '', gSignup: null });
       st.stack = [];
       go('a-home', { reset: true, replace: true });
       toast(`Welcome, ${String(resident.full_name).split(' ')[0]}! Add your condo unit to book.`);
@@ -669,6 +675,17 @@ AFTER['a-finding'] = () => {
 // A saved session signs back in on any screen (a reload on Bookings stays on Bookings); from the
 // welcome or log-in screen it goes straight to Home.
 if (APP5) addEventListener('DOMContentLoaded', () => {
+  const g = G5;
+  if (g.has('google_token') || g.has('google_error') || g.has('google_signup')) {
+    if (g.get('google_token')) saveToken5(g.get('google_token'));
+    else if (g.get('google_signup')) {
+      // New to Mang Juan: the phone screen, then sign-up with Google's email and name filled in.
+      saveToken5(null);
+      Object.assign(st, { gSignup: g.get('google_signup'), regEmail: g.get('email') ?? '', regName: g.get('name') ?? '', user: null, api: false });
+      go('a-phone', { reset: true, replace: true });
+      return toast('Almost there: add your mobile number to finish signing up.');
+    } else toast("Google sign-in didn't work. Please try again.");
+  }
   if (!token5() || !is5()) return;
   api5('GET', '/me').then(({ resident }) => {
     if (!is5()) return;

@@ -3,7 +3,7 @@
    The app at / (Flow 5) runs on src/server/app.js only: catalogue and prices, saved units, bookings,
    Manong offers, tracking, chat, extra charges and the rating. Nothing here is simulated; the aide side
    (Team 2, or npm run mock-aide) moves a booking along and this file follows it by polling.
-   "Continue with Google" is a debug sign-in that opens the demo resident Enzo Santos.
+   "Continue with Google" is real Google sign-in (src/server/app.js, /api/auth/google).
    The ?lab prototype picker keeps its sample data. reference/mang-juan-frontend.html is a frozen copy of
    the whole prototype from before this file existed.
    ========================================================== */
@@ -674,15 +674,8 @@ if (APP5) {
   };
   Object.assign(ACT, {
     social(n) {
-      // Google, Facebook and Apple are all debug sign-ins for now (marn, 2026-12-01): they open Enzo.
-      st.guest = false;
-      api5('POST', '/auth/google-debug').then(({ token, resident }) => {
-        saveToken5(token);
-        Object.assign(st, { user: resident, api: true, busy: false });
-        go('a-home', { reset: true, replace: true });
-        toast(`Signed in as ${resident.full_name} (debug)`);
-        sync5();
-      }).catch(err5);
+      if (n === 'Google') return void (location.href = '/api/auth/google');
+      toast(`${n} sign-in is coming soon. Use Google or your mobile number.`);
     },
     // Several bookings can be open at once (marn, 2026-12-01): a new one only puts the open one
     // away. It keeps running and stays in Bookings.

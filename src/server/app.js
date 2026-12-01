@@ -1,13 +1,15 @@
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import {
   hashPassword,
+  signSignupToken,
   signToken,
   validateLogin,
   validateProfile,
   validateRegister,
   verifyPassword,
+  verifySignupToken,
   verifyToken,
 } from '../services/auth.js';
 import {
@@ -49,8 +51,6 @@ const MOCK_AIDE_DIR = fileURLToPath(new URL('../mock-aide', import.meta.url));
 // Compared against when the account doesn't exist, so a wrong number takes as long as a wrong password.
 const DUMMY_HASH = hashPassword('no such resident');
 const TOO_MANY = 'Too many attempts. Please wait a few minutes and try again.';
-// The demo resident "Continue with Google" signs in as (Enzo Santos, db/seed.js).
-const DEBUG_RESIDENT_MOBILE = '+639175550142';
 
 const fail = (res, status, code, message, fields) =>
   res.status(status).json({ error: { code, message, ...(fields && { fields }) } });
@@ -96,6 +96,33 @@ const tooMany = (res, seconds) => {
   return fail(res, 429, 'TOO_MANY_REQUESTS', TOO_MANY);
 };
 
+// Swaps a Google sign-in code for the account's verified { email, name }, or null. The ID token comes straight
+// from Google over TLS, so its claims can be read without checking the signature (Google's own advice).
+async function googleEmailFromCode(code, clientId, clientSecret, redirectUri) {
+  try {
+    const r = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code,
+        client_id: clientId,
+        client_secret: clientSecret ?? '',
+        redirect_uri: redirectUri,
+        grant_type: 'authorization_code',
+      }),
+    });
+    if (!r.ok) return null;
+    const { id_token } = await r.json();
+    const p = JSON.parse(Buffer.from(String(id_token).split('.')[1], 'base64url'));
+    const issOk = ['accounts.google.com', 'https://accounts.google.com'].includes(p.iss);
+    return issOk && p.aud === clientId && p.email_verified === true && p.exp * 1000 > Date.now()
+      ? { email: String(p.email).toLowerCase(), name: String(p.name ?? '').slice(0, 100) }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 // `store` and `secret` can be replaced in tests. The default store reaches the database lazily, so
 // routes that don't need it (health, the static prototype) work without DATABASE_URL.
 export function createApp({
@@ -111,6 +138,10 @@ export function createApp({
   storage = supabaseStorage(),
   // How often reading bookings may first end stale requests (0 = every time, for tests).
   sweepEveryMs = 30 * 1000,
+  // Google sign-in. No client id turns the Google routes off. exchangeGoogleCode is swapped in tests.
+  googleClientId = process.env.GOOGLE_CLIENT_ID,
+  googleClientSecret = process.env.GOOGLE_CLIENT_SECRET,
+  exchangeGoogleCode = googleEmailFromCode,
 } = {}) {
   const app = express();
   app.set('trust proxy', 1); // one proxy in front on the host, so req.ip is the client's address
@@ -206,14 +237,79 @@ export function createApp({
       );
     res.json({ token: signToken(resident.id, secret()), resident: publicResident(resident) });
   });
-  // Debug sign-in: "Continue with Google" logs in as Enzo Santos with no password, and the app then
-  // works on his real database rows. shortcut: on everywhere at marn's request (2026-11-14), so anyone
-  // can open Enzo's account. Replace with real Google sign-in before real residents use the app (open item 40).
-  auth.post('/google-debug', async (req, res) => {
-    const resident = await store.findResidentForLogin({ mobile_number: DEBUG_RESIDENT_MOBILE });
-    if (!resident)
-      return fail(res, 404, 'NOT_FOUND', 'The debug account is missing. Run npm run seed.');
-    res.json({ token: signToken(resident.id, secret()), resident: publicResident(resident) });
+  // Google sign-in (open item 40), server-side code flow: the browser goes to Google and back, and the
+  // server swaps the code for the account's verified email. A resident with that email is signed in;
+  // anyone else gets a sign-up token and finishes with a mobile number (POST /google/register).
+  // The app gets either token in the URL fragment, which never reaches a server.
+  const googleRedirect = () => `${process.env.APP_URL ?? ''}/api/auth/google/callback`;
+  auth.get('/google', (req, res) => {
+    if (!googleClientId) return fail(res, 503, 'NOT_CONFIGURED', 'Google sign-in is not set up.');
+    const state = randomBytes(24).toString('base64url');
+    res.cookie('g_state', state, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: req.secure,
+      maxAge: 10 * 60 * 1000,
+      path: '/api/auth/google',
+    });
+    const q = new URLSearchParams({
+      client_id: googleClientId,
+      redirect_uri: googleRedirect(),
+      response_type: 'code',
+      scope: 'openid email profile',
+      state,
+      prompt: 'select_account',
+    });
+    res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${q}`);
+  });
+  auth.get('/google/callback', async (req, res) => {
+    const back = (k, v, more = {}) => res.redirect(`/#${new URLSearchParams({ [k]: v, ...more })}`);
+    const cookie = /(?:^|;\s*)g_state=([^;]+)/.exec(req.get('cookie') ?? '')?.[1];
+    res.clearCookie('g_state', { path: '/api/auth/google' });
+    const { code, state } = req.query;
+    if (!googleClientId || typeof code !== 'string' || !cookie || state !== cookie)
+      return back('google_error', 'failed');
+    const google = await exchangeGoogleCode(
+      code,
+      googleClientId,
+      googleClientSecret,
+      googleRedirect(),
+    );
+    if (!google) return back('google_error', 'failed');
+    const resident = await store.findResidentForLogin({ email: google.email });
+    if (resident) return back('google_token', signToken(resident.id, secret()));
+    back('google_signup', signSignupToken(google.email, google.name, secret()), google);
+  });
+  auth.post('/google/register', async (req, res) => {
+    const google = verifySignupToken(req.body?.signup_token, secret());
+    if (!google)
+      return fail(res, 401, 'SIGNUP_EXPIRED', 'Your Google sign-up timed out. Please start again.');
+    const { value, fields } = validateProfile({
+      full_name: req.body.full_name ?? '',
+      mobile_number: req.body.mobile_number ?? '',
+    });
+    if (fields)
+      return fail(res, 400, 'VALIDATION_ERROR', 'Please check the highlighted fields.', fields);
+    try {
+      // No password: this resident signs in with Google. The random one is never shown, so it can't be
+      // guessed. Same verification shortcut as /register (open items 15, 24).
+      const resident = await store.createResident({
+        ...value,
+        email: google.email,
+        password_hash: await hashPassword(randomBytes(32).toString('base64url')),
+        is_verified_email: true,
+        is_verified_number: true,
+      });
+      res
+        .status(201)
+        .json({ token: signToken(resident.id, secret()), resident: publicResident(resident) });
+    } catch (e) {
+      if (e.taken === 'email')
+        return fail(res, 409, 'EMAIL_TAKEN', 'An account with this email address already exists.');
+      if (e.taken === 'mobile_number')
+        return fail(res, 409, 'MOBILE_TAKEN', 'An account with this mobile number already exists.');
+      throw e;
+    }
   });
   app.use('/api/auth', auth);
 
