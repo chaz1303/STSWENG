@@ -53,7 +53,13 @@ const ATTACHMENT = 'photo_id AS id, booking_id, file_url, created_at';
 const AIDES = `(SELECT a.id, lower(a.first_name) AS key, concat_ws(' ', a.first_name, a.last_name) AS full_name,
     coalesce(string_agg(c.name, ' & ' ORDER BY c.sort_order), '') AS skills,
     coalesce(array_agg(lower(c.name) ORDER BY c.sort_order) FILTER (WHERE c.name IS NOT NULL), '{}') AS categories,
-    a.rating::float AS rating, a.jobs_count, a.profile_photo_path AS photo, NULL::text AS vehicle, a.is_active,
+    -- U10: computed from residents' reviews and completed jobs; aide_aides.rating/jobs_count are never updated
+    -- by either app, so they only fill in when there are no reviews yet.
+    coalesce((SELECT round(avg(r.rating), 1)::float FROM usr_booking_reviews r
+      JOIN usr_bookings rb ON rb.booking_id = r.booking_id WHERE rb.aide_id = a.id), a.rating::float) AS rating,
+    greatest((SELECT count(*)::int FROM usr_bookings cb WHERE cb.aide_id = a.id AND cb.status = '${S.COMPLETED}'),
+      a.jobs_count) AS jobs_count,
+    a.profile_photo_path AS photo, NULL::text AS vehicle, a.is_active,
     a.first_name, a.last_name, nullif(a.phone_number, '') AS phone,
     (SELECT coalesce(array_agg(x.condo_building_id), '{}') FROM aide_condominium_accreditations x
      WHERE x.aide_id = a.id AND x.accreditation_status = 'Accredited') AS condos

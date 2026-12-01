@@ -57,10 +57,15 @@ function withinHours(a, [start, end]) {
   const local = start / 60000 + MANILA;
   const day = Math.floor(local / 1440) % 7; // 1970-01-01 was a Thursday
   const from = ((local % 1440) + 1440) % 1440;
+  const until = from + (end - start) / 60000;
+  if (!a.days.includes((day + 4) % 7) || from < hhmm(a.from)) return false;
+  if (until <= hhmm(a.to)) return true;
+  // A job running past midnight fits only when he works to 24:00 and from 00:00 the next day.
   return (
-    a.days.includes((day + 4) % 7) &&
-    from >= hhmm(a.from) &&
-    from + (end - start) / 60000 <= hhmm(a.to)
+    hhmm(a.to) === 1440 &&
+    hhmm(a.from) === 0 &&
+    a.days.includes((day + 5) % 7) &&
+    until - 1440 <= 1440
   );
 }
 

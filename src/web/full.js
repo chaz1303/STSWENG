@@ -1517,7 +1517,7 @@ const stF = (b) => {
     declined: [`${f} can't take it`, 'Tap to choose another Manong'],
     onway: [`${f} is on the way`, `About ${st.eta} mins away`],
     arrived: [`${f} has arrived`, 'Meet at the lobby'],
-    done: ['Job done', 'Review and pay'],
+    done: ['Job done', 'See the bill and rate'],
   }[k];
   return { key: k, title: t[0], sub: t[1] };
 };

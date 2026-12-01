@@ -277,6 +277,13 @@ SHEETS.warranty5 = () => `<h3>Mang Juan Labor Warranty</h3><p class="sub">If the
   <button class="btn primary" data-act="closeSheet">Got it</button>`;
 
 // ---------- actions ----------
+// After logging in or signing up: back to the booking a guest started (live.js find5 sets st.resume5), else Home.
+function resume5() {
+  const to = st.resume5 || 'a-home';
+  st.resume5 = null;
+  go(to, { reset: true, replace: true });
+  if (to !== 'a-home') st.stack = ['a-home'];
+}
 const act4 = { submitA: ACT.submitA, startA: ACT.startA, loginA: ACT.loginA, confirmCancelA: ACT.confirmCancelA, cancelF: ACT.cancelF, retryF: ACT.retryF, social: ACT.social, logout: ACT.logout };
 function cancel5() {
   const b = st.fb, r = st.sheet && st.sheet.reason;
@@ -323,7 +330,7 @@ Object.assign(ACT, {
     api5('POST', '/auth/login', { ...(email ? { email: id } : { mobile_number: '+63' + n }), password: st.loginPw }).then(({ token, resident }) => {
       saveToken5(token);
       Object.assign(st, { user: resident, api: true, busy: false });
-      go('a-home', { reset: true, replace: true });
+      resume5();
       sync5();
     }).catch((e) => {
       st.busy = false;
@@ -391,7 +398,7 @@ Object.assign(ACT, {
       saveToken5(token);
       Object.assign(st, { user: resident, api: true, busy: false, guest: false, regPw: '', gSignup: null });
       st.stack = [];
-      go('a-home', { reset: true, replace: true });
+      resume5();
       toast(`Welcome, ${String(resident.full_name).split(' ')[0]}! Add your condo unit to book.`);
       sync5();
     }).catch((e) => {

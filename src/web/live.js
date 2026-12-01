@@ -61,7 +61,9 @@ if (APP5) {
     if (e && e.code === 'UNAUTHENTICATED') return; // api5 already sent them to Log in
     toast(e && e.offline ? "Can't reach the server right now. Please try again in a moment." : (e && e.fields && Object.values(e.fields)[0]) || (e && e.message) || 'Something went wrong');
   };
-  const isLive5 = (b) => ACTIVE_ST.includes(b.status) || (b.status === 'Completed' && b.aide_id && !b.reviewed_at && !skipped5().has(b.id));
+  // A finished, unrated job waits for the rating for a day, then moves to Past on every device.
+  const RATE_WINDOW_MS = 24 * 3600 * 1000;
+  const isLive5 = (b) => ACTIVE_ST.includes(b.status) || (b.status === 'Completed' && b.aide_id && !b.reviewed_at && !skipped5().has(b.id) && Date.now() - Date.parse(b.updated_at) < RATE_WINDOW_MS);
   const settled5 = (b) => b.status === 'Completed' && (b.reviewed_at || skipped5().has(b.id));
   // Extra charges need no approval: whatever the Manong logs while billing is on the bill.
   const charges5 = () => (st.live ? st.live.charges : []);
@@ -452,9 +454,9 @@ if (APP5) {
       .replace('Real-time dispatch & GPS updates to your door.', 'Updates as your Manong heads over and works.');
     if (b && b.status === 'In Progress') h = h.replace('Manong is at your door', 'Job in progress').replace('Manong Has Arrived', 'Job In Progress');
     const noCancel = (x) => x.replace(/<button class="agrey" data-act="sheet" data-arg="cancelReportA">[\s\S]*?<\/button>/, '');
-    if (b && b.status === 'Billing') {
-      h = h.replace('Manong is at your door', 'Preparing your bill').replace('Manong Has Arrived', 'Work Done');
-      // What he has logged so far; it's final when he finishes the job.
+    if (b && b.status === 'Billing') h = h.replace('Manong is at your door', 'Preparing your bill').replace('Manong Has Arrived', 'Work Done');
+    if (b && (b.status === 'In Progress' || b.status === 'Billing')) {
+      // U14: what he has logged so far, shown while he works; it's final when he finishes the job.
       const list = charges5().map((c) => `<div><span>${esc(c.label)}</span><span>${peso(c.amount)}</span></div>`).join('');
       h = h.replace('<button class="agrey" data-act="sheet" data-arg="cancelReportA">', `<div class="greybox kv" style="margin-bottom:10px"><div><span>Agreed price</span><span>${peso(agreed5())}</span></div>${list}<div><span>Total so far</span><span><b>${peso(total5())}</b></span></div></div><button class="agrey" data-act="sheet" data-arg="cancelReportA">`);
     }
@@ -502,6 +504,8 @@ if (APP5) {
   S['a-summary'] = () => {
     st.partOk = false;
     const b = st.live && st.live.booking;
+    // U17: a fresh, empty rating for each booking, so nothing is submitted that the resident didn't pick.
+    if (st.rated5 !== st.bid) Object.assign(st, { rated5: st.bid, stars: 0, praise: [], review: '' });
     const rows = `<div><span>Agreed price</span><span>${peso(agreed5())}</span></div>${charges5().map((c) => `<div><span>${esc(c.label)}</span><span>${peso(c.amount)}</span></div>`).join('')}${b && b.report ? `<div><span>Work done</span><span style="text-align:right;max-width:65%">${esc(b.report)}</span></div>` : ''}`;
     st.tip = 0;
     return sumLive().replace(/<div><span>Duration<\/span><span>35 mins<\/span><\/div>/, rows).replace(/#MJ-8821/g, '#' + ref5(st.bid))
@@ -509,7 +513,8 @@ if (APP5) {
       // There is no payment gateway or escrow: the resident pays the Manong directly.
       .replace('GCASH PAID', paid5() ? 'PAID BY GCASH' : 'PAY BY GCASH').replace('PAY IN CASH', paid5() ? 'PAID IN CASH' : 'PAY IN CASH')
       .replace('GCash (Paid Escrow)', 'GCash to your Manong')
-      .replace('<button class="f4txt" data-act="home">Skip for now</button>', '<button class="f4txt" data-act="skipRate5">Skip for now</button>');
+      .replace('<button class="f4txt" data-act="home">Skip for now</button>', '<button class="f4txt" data-act="skipRate5">Skip for now</button>')
+      .replace('<b style="color:#7a5a00;font-size:15px"></b>', '<b style="color:#7a5a00;font-size:15px">Tap a star to rate</b>');
   };
   const payLive = SHEETS.payA;
   SHEETS.payA = (s) => payLive(s).replace('Held in escrow until the job is done', 'Send to your Manong after the job');
@@ -701,6 +706,7 @@ if (APP5) {
     find5() {
       if (!st.user) {
         toast('Log in to book a Manong');
+        st.resume5 = 'a-confirm'; // back to this booking after logging in or signing up
         return go('a-login');
       }
       if (!addrA().id) {
@@ -774,6 +780,7 @@ if (APP5) {
     submitA() {
       const b = st.live && st.live.booking;
       if (!b) return go('a-home', { reset: true, replace: true });
+      if (!st.stars) return toast('Tap a star to rate, or skip for now');
       api5('POST', `/bookings/${b.id}/review`, { rating: st.stars, praise: st.praise.slice(0, 6), review: st.review, payment_method: st.pay }).then(() => {
         st.paid5 = total5();
         st.paidOk5 = paid5();
