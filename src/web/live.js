@@ -593,12 +593,14 @@ if (APP5) {
     const live = all.filter(isLive5);
     // Upcoming: booked ahead and not started yet, soonest first. Everything else live is happening now.
     const ahead = (b) => b.booking_type === 'scheduled' && ['Pending Confirmation', 'Confirmed'].includes(b.status) && !b.aide_status;
-    const now = live.filter((b) => !ahead(b)).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+    const now = live.filter((b) => !ahead(b) && b.status !== 'Completed').sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+    // Finished, waiting only for the resident's rating (they leave Active after a day).
+    const rate = live.filter((b) => b.status === 'Completed').sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
     const soon = live.filter(ahead).sort((a, b) => Date.parse(a.scheduled_for) - Date.parse(b.scheduled_for));
     const past = all.filter((b) => !isLive5(b)).sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
     const empty = (t, s) => `<div class="f4empty"><img src="${A}illo-manong.png" alt="" /><b>${t}</b><p>${s}</p><button class="abtn center" data-act="tab" data-arg="a-home">Book a Manong</button></div>`;
     const body = up
-      ? group5('Happening now', now.map((b) => bkRow5(b, 'open5'))) + group5('Upcoming', soon.map((b) => bkRow5(b, 'open5'))) || empty('Nothing booked yet', 'Your active Manong jobs will show up here.')
+      ? group5('Happening now', now.map((b) => bkRow5(b, 'open5'))) + group5('Upcoming', soon.map((b) => bkRow5(b, 'open5'))) + group5('Done, waiting for your rating', rate.map((b) => bkRow5(b, 'open5'))) || empty('Nothing booked yet', 'Your active Manong jobs will show up here.')
       : group5('Past bookings', past.map((b) => bkRow5(b, 'past5'))) || empty('No past bookings', 'Finished and cancelled jobs will show up here.');
     return tabsF(`${statusBar()}<div class="ohome">${topF('Bookings')}
     <div class="f4seg"><button class="${up ? 'on' : ''}" data-act="bkTabF" data-arg="up">Active</button><button class="${up ? '' : 'on'}" data-act="bkTabF" data-arg="past">Past</button></div>
