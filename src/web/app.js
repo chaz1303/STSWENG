@@ -468,12 +468,12 @@ S['a-summary'] = () => {
       <div style="margin-top:10px;font-size:15px">Clariso Perez</div>
       <div style="font-size:14px;color:#555;margin:4px 0 14px">${cat().pro} • <span class="dur" style="display:inline-flex;font-size:13px">★ <b>4.9</b> (342 jobs)</span></div>
       <b style="font-size:15px">How was Manong Clariso's service?</b>
-      <div class="stars" style="margin:12px 0 8px">${[1, 2, 3, 4, 5].map((n) => `<button class="${n <= st.stars ? 'on' : ''}" data-act="starA" data-arg="${n}" aria-label="${n} stars">${icFill('star')}</button>`).join('')}</div>
+      <div class="stars" style="margin:12px 0 8px">${[1, 2, 3, 4, 5].map((n) => `<button class="${n <= st.stars ? 'on' : ''}" data-act="starA" data-arg="${n}" aria-pressed="${n <= st.stars}" aria-label="${n} stars">${icFill('star')}</button>`).join('')}</div>
       <b style="color:#7a5a00;font-size:15px">${STAR_A[st.stars]}</b>
     </section>
     <section class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><b style="font-size:15px">${st.stars >= 4 ? 'What did he do well?' : 'What could be better?'}</b><small style="color:#555">Select all that apply</small></div>
-      <div class="achips">${PRAISE_A.map(([e, l]) => `<button class="achip y ${st.praise.includes(l) ? 'on' : ''}" data-act="praiseA" data-arg="${l}">${e} ${l}</button>`).join('')}</div>
+      <div class="achips">${PRAISE_A.map(([e, l]) => `<button class="achip y ${st.praise.includes(l) ? 'on' : ''}" data-act="praiseA" data-arg="${l}" aria-pressed="${st.praise.includes(l)}">${e} ${l}</button>`).join('')}</div>
       <textarea class="abox" rows="3" data-model="review" placeholder="Tell us more about Manong Clariso's service (optional)." aria-label="Review">${esc(st.review)}</textarea>
     </section>
     <section class="card">
@@ -495,7 +495,7 @@ S['a-summary'] = () => {
         <div><span>Location</span><span>${addrA().short}</span></div>
         <div><span>Payment Method</span><span class="blue">${st.pay === 'gcash' ? 'GCash (Paid Escrow)' : 'Cash on completion'}</span></div>
       </div>
-      <button class="center" data-act="receipt" style="display:flex;gap:6px;align-items:center;justify-content:center;width:100%;margin-top:16px;color:#555">${ic('download')}Download Official E-Receipt</button>
+      <button class="center" data-act="receipt" style="display:flex;gap:6px;align-items:center;justify-content:center;width:100%;margin-top:16px;color:#555">${ic('download')}View or print e-receipt</button>
     </section>
     <button class="abtn center" data-act="submitA">Submit Rating &amp; Done ${ic('arrowR')}</button>
     <button class="center" data-act="home" style="color:#555;padding:8px">Skip for now</button>

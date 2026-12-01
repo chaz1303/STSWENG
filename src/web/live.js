@@ -657,8 +657,8 @@ if (APP5) {
   S['a-cancelled'] = () => {
     const c = st.cx5 || { ref: 'MJ-', at: new Date() };
     return cancelledLive().replace(/#MJ-8821/g, '#' + c.ref).replace(' • #GC-99412', '').replace('Today, 10:45 AM', fmtWhen5(c.at))
-      .replace('SERVICE CANCELED • FULL REFUND', 'SERVICE CANCELED • NO CHARGE').replace('>REFUNDED<', '>NOT CHARGED<')
-      .replace('Service Canceled • Refund &amp; Details', 'Service Canceled • Details').replace('<b>Payment &amp; Refund</b>', '<b>Payment</b>')
+      .replace('SERVICE CANCELLED • FULL REFUND', 'SERVICE CANCELLED • NO CHARGE').replace('>REFUNDED<', '>NOT CHARGED<')
+      .replace('Service Cancelled • Refund &amp; Details', 'Service Cancelled • Details').replace('<b>Payment &amp; Refund</b>', '<b>Payment</b>')
       .replace(/<div><dt>Cancellation Fee<\/dt>[\s\S]*?<div><dt>Refund Method<\/dt><dd[^>]*>[^<]*<\/dd><\/div>/, '<div><dt>Charged</dt><dd class="b">₱0.00</dd></div>')
       .replace('<dt>Original Total</dt>', '<dt>Price</dt>')
       .replace(/<b>Wallet Protection:<\/b> No cancellation penalty was charged\.[^<]*(<mark>[^<]*<\/mark>[^<]*)?/, 'No cancellation fee was charged.')
@@ -715,11 +715,24 @@ if (APP5) {
   <div class="stack" style="margin-top:14px"><button class="btn primary" data-act="saveProfile5" ${st.busy ? 'disabled' : ''}>Save</button><button class="btn secondary" data-act="closeSheet">Cancel</button></div>`;
 
   // ---------- actions ----------
-  // U15: the open booking's bill as text, line by line.
+  // U15: a receipt or notice as a page the resident can print or save as PDF. "Label: value" lines become
+  // table rows. Opens in a new tab; if the tab is blocked, it downloads as an .html file instead.
+  function printable5(lines, file) {
+    const rows = lines.slice(1).map((l) => {
+      const i = l.indexOf(': ');
+      return i > 0 ? `<tr><th>${esc(l.slice(0, i))}</th><td>${esc(l.slice(i + 2))}</td></tr>` : `<tr><td colspan="2">${esc(l)}</td></tr>`;
+    }).join('');
+    const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(lines[0])}</title><style>body{font:15px/1.5 system-ui,sans-serif;max-width:480px;margin:32px auto;padding:0 16px;color:#222}h1{font-size:20px}table{width:100%;border-collapse:collapse}th,td{padding:8px 0;border-bottom:1px solid #ddd;vertical-align:top}th{text-align:left;font-weight:600}td{text-align:right}td[colspan]{text-align:left}p{color:#666;font-size:13px}@media print{p{display:none}}</style></head>
+<body><h1>${esc(lines[0])}</h1><table>${rows}</table><p>Use your browser's Print menu to print it or save it as a PDF.</p></body></html>`;
+    const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    if (!window.open(url, '_blank')) Object.assign(document.createElement('a'), { href: url, download: `${file}.html` }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+  // U15: the open booking's bill, line by line.
   function receipt5() {
     const b = st.live && st.live.booking, m = aideF(), ref = ref5(b && b.id), pay = (b && b.payment_method) || st.pay;
-    const lines = ['MANG JUAN E-RECEIPT', `Booking #${ref}`, `${tA().name}: ${peso(agreed5())}`, ...charges5().map((c) => `${c.label}: ${peso(c.amount)}`), `Total: ${peso(total5())}`,
-      `${paid5() ? 'Paid' : 'To pay'} by ${pay === 'gcash' ? 'GCash' : 'cash'}`, `Manong: ${m.name}`, ...(b && b.report ? [`Work done: ${b.report}`] : [])];
+    const lines = ['MANG JUAN E-RECEIPT', `Booking: ${ref}`, `${tA().name}: ${peso(agreed5())}`, ...charges5().map((c) => `${c.label}: ${peso(c.amount)}`), `Total: ${peso(total5())}`,
+      `Payment: ${paid5() ? 'Paid' : 'To pay'} by ${pay === 'gcash' ? 'GCash' : 'cash'}`, `Manong: ${m.name}`, ...(b && b.report ? [`Work done: ${b.report}`] : [])];
     return { ref, lines };
   }
   // Booking updates stay on this booking's Manong: a tel: link, or chat when he has no number on file.
@@ -948,12 +961,14 @@ if (APP5) {
     receipt() {
       const r = st.live ? receipt5() : st.rc5;
       if (!r) return toast('Open the job from Bookings to get its receipt');
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([r.lines.join('\n') + '\n'], { type: 'text/plain' }));
-      a.download = `mang-juan-receipt-${r.ref}.txt`;
-      a.click();
-      URL.revokeObjectURL(a.href);
-      toast('E-receipt downloaded');
+      printable5(r.lines, `mang-juan-receipt-${r.ref}`);
+    },
+    // The cancellation notice, as a printable page like the receipt.
+    notice5() {
+      const c = st.cancelled;
+      if (!c) return toast('Nothing to show');
+      const ref = (st.cx5 && st.cx5.ref) || ref5(null);
+      printable5(['MANG JUAN CANCELLATION NOTICE', `Booking: ${ref}`, `Service: ${c.tier} (${c.cat})`, `Price: ${peso(c.total)}`, 'Charged: ₱0', `Reason: ${c.reason}`, ...(c.m && c.m.key !== 'none' ? [`Manong: ${c.m.name}`] : [])], `mang-juan-cancellation-${ref}`);
     },
     pickAddrA(i) {
       st.addrA = +i;
