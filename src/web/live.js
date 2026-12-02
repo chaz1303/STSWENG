@@ -1056,6 +1056,17 @@ if (APP5) {
   if (token5()) ADDRESSES.splice(0, ADDRESSES.length, LOADING_UNIT);
   // #24: the accredited condos, for the unit form's picker.
   api5('GET', '/condos').then(({ condos }) => (st.condos5 = condos)).catch(() => {});
+  // A changed address (#f5/...) makes app.js boot() reset the state, which forgot the signed-in resident
+  // while the token stayed. Sign back in from the token, as a reload does (flow5.js DOMContentLoaded).
+  addEventListener('hashchange', () => {
+    if (!is5() || st.user || !token5()) return;
+    api5('GET', '/me').then(({ resident }) => {
+      Object.assign(st, { user: resident, api: true });
+      if (['a-welcome', 'a-login'].includes(st.screen)) go('a-home', { reset: true, replace: true });
+      else render();
+      sync5();
+    }).catch(() => {});
+  });
   // #29: Escape closes a sheet, like tapping outside it.
   addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && st.sheet) {
