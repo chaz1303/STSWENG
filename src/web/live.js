@@ -63,8 +63,8 @@ if (APP5) {
   };
   // A finished, unrated job waits for the rating for a day, then moves to Past on every device.
   const RATE_WINDOW_MS = 24 * 3600 * 1000;
-  const isLive5 = (b) => ACTIVE_ST.includes(b.status) || (b.status === 'Completed' && b.aide_id && !b.reviewed_at && !skipped5().has(b.id) && Date.now() - Date.parse(b.updated_at) < RATE_WINDOW_MS);
-  const settled5 = (b) => b.status === 'Completed' && (b.reviewed_at || skipped5().has(b.id));
+  const isLive5 = (b) => ACTIVE_ST.includes(b.status) || (b.status === 'Completed' && b.aide_id && !b.reviewed_at && !b.rating_skipped_at && !skipped5().has(b.id) && Date.now() - Date.parse(b.updated_at) < RATE_WINDOW_MS);
+  const settled5 = (b) => b.status === 'Completed' && (b.reviewed_at || b.rating_skipped_at || skipped5().has(b.id));
   // Extra charges need no approval: whatever the Manong logs while billing is on the bill.
   const charges5 = () => (st.live ? st.live.charges : []);
   const agreed5 = () => {
@@ -291,7 +291,10 @@ if (APP5) {
       pushN(t, to);
       toast(t);
     };
-    if (a.aide_id && !b.aide_id && OPEN_ST.includes(b.status)) say(`${pm.first} cancelled. Choose another Manong's offer.`, 'a-history');
+    if (a.aide_id && !b.aide_id && OPEN_ST.includes(b.status)) {
+      say(`${pm.first} can't make it. Keep looking for another Manong, or cancel.`, 'a-history');
+      st.backout5 = { id: b.id, name: pm.first }; // refresh5 asks once the screen has moved
+    }
     if (b.aide_status !== a.aide_status && b.aide_status === 'on_the_way') say(`${m.first} is on the way${b.eta_minutes != null ? `, about ${b.eta_minutes} mins` : ''}`);
     else if (b.eta_minutes !== a.eta_minutes && b.aide_status === 'on_the_way') toast(`${m.first} is about ${b.eta_minutes} mins away`);
     if (b.aide_status !== a.aide_status && b.aide_status === 'arrived') say(`${m.first} has arrived`);
@@ -360,6 +363,11 @@ if (APP5) {
       go(route, { replace: true });
       st.stack = ['a-home'];
     } else if (WATCH_SCREENS.includes(st.screen)) rerender5();
+    // Open items 38/42 (marn, 2026-12-02): when the booked Manong backs out, the resident chooses.
+    if (st.backout5 && st.backout5.id === id && BOOKING_SCREENS.includes(st.screen)) {
+      sheet('backout5');
+      st.backout5 = { ...st.backout5, id: null }; // asked once; the name stays for the sheet
+    }
   }
   // U20 for every booking, not just the open one: the list is polled too, and a change on a booking
   // the resident doesn't have open becomes a notification that leads to Bookings.
@@ -377,7 +385,7 @@ if (APP5) {
         toast(t);
       };
       if (b.open_offers > was.open_offers && !b.aide_id) say(`A Manong accepted your ${cat} request. Pick from the queue in Bookings.`);
-      if (was.aide_id && !b.aide_id && OPEN_ST.includes(b.status)) say(`${who} cancelled your ${cat} job. Choose another Manong in Bookings.`);
+      if (was.aide_id && !b.aide_id && OPEN_ST.includes(b.status)) say(`${who} can't make your ${cat} job. Keep looking or cancel it in Bookings.`);
       if (b.aide_status !== was.aide_status && b.aide_status === 'on_the_way') say(`${who} is on the way for your ${cat} job`);
       if (b.aide_status !== was.aide_status && b.aide_status === 'arrived') say(`${who} has arrived for your ${cat} job`);
       if (b.status !== was.status) {
@@ -456,6 +464,8 @@ if (APP5) {
   <div class="f5cta"><button class="f5stop" data-act="sheet" data-arg="cancelFind5">${i5('ic-x-big')}<span>Cancel Request</span></button></div>${homeBar}`;
   };
   // One tap used to cancel at once; ask first, like the Bookings tab does.
+  SHEETS.backout5 = () => `<h3>${esc((st.backout5 && st.backout5.name) || 'Your Manong')} can't make it</h3><p class="sub">Your request is open again. Keep looking for another Manong, or cancel it. Nothing is charged.</p>
+  <div class="stack"><button class="btn primary" data-act="keepLook5">Keep looking</button><button class="btn danger" data-act="dropBack5">Cancel request</button></div>`;
   SHEETS.cancelFind5 = () => `<h3>Cancel this request?</h3><p class="sub">Manongs in the queue are let go. Nothing is charged.</p>
   <div class="stack"><button class="btn danger" data-act="cancelFind5">Cancel request</button><button class="btn secondary" data-act="closeSheet">Keep waiting</button></div>`;
   AFTER['a-finding'] = () => {}; // no sample offers on a timer; the poll brings real ones
@@ -750,6 +760,7 @@ if (APP5) {
     if (!p) return;
     st.sheet = null;
     ACT.startA(p.cat);
+    st.pref5 = p.manong && p.manong.key;
     if (TIERS_A[p.tier]) st.tierA = p.tier;
     go('a-details');
     toast(`Booking ${CATS[p.cat].name.toLowerCase()} again. Any Manong nearby can accept, ${p.manong.first} too if he's free.`);
@@ -768,7 +779,7 @@ if (APP5) {
     const problem = [st.descA.trim(), st.notesA.trim() && `Notes: ${st.notesA.trim()}`].filter(Boolean).join(' / ').slice(0, 300);
     api5('POST', '/bookings', {
       category: st.cat, service_type: TYPE_OF[st.tierA], booking_type: now ? 'on-demand' : 'scheduled', ...(now ? {} : { scheduled_for: realTime5() }),
-      unit_id: addrA().id, problem, symptoms: st.symptomsA.slice(0, 10), price_offer: offer5(), payment_method: st.pay,
+      unit_id: addrA().id, problem, symptoms: st.symptomsA.slice(0, 10), price_offer: offer5(), payment_method: st.pay, ...(st.pref5 && { preferred_aide_id: st.pref5 }),
     }).then(({ booking }) => {
       st.bid = booking.id;
       st.live = null;
@@ -810,6 +821,7 @@ if (APP5) {
     // away. It keeps running and stays in Bookings.
     startA(k) {
       if (st.fb) drop5();
+      st.pref5 = null; // a new booking names no Manong; rebook sets one after this
       return ACT_LIVE.startA.call(ACT, k);
     },
     // Opens one of the resident's bookings from the Bookings tab.
@@ -858,10 +870,20 @@ if (APP5) {
       if (!b) return;
       st.sheet = null;
       ACT.startA(b.category);
+      st.pref5 = b.aide_id || null;
       st.tierA = TIER_OF[b.service_type];
       go('a-details');
       const m = b.aide && first5(b.aide.full_name);
       toast(`Booking ${catName5(b).toLowerCase()} again. Any Manong nearby can accept${m ? `, ${m} too if he's free` : ''}.`);
+    },
+    keepLook5() {
+      st.backout5 = null;
+      st.sheet = null;
+      render();
+    },
+    dropBack5() {
+      st.backout5 = null;
+      ACT.cancelFind5();
     },
     when5q(w) {
       st.when = w;
@@ -919,7 +941,11 @@ if (APP5) {
     },
     // U16: rate later. The job moves to Past and stops holding up a new booking.
     skipRate5() {
-      if (st.bid) skip5(st.bid);
+      if (st.bid) {
+        skip5(st.bid);
+        // Every device (open item 52). Before migration 015 this fails and the browser copy stands.
+        api5('POST', `/bookings/${st.bid}/skip-rating`).catch(() => {});
+      }
       drop5();
       go('a-home', { reset: true, replace: true });
       toast('Saved to Bookings, Past');
