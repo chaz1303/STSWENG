@@ -6,8 +6,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const S = BOOKING_STATES;
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
 
-// Residents can cancel only before In Progress (booking-states.md, U13). contract.js TRANSITIONS
-// lists two of these four; the other two are the ones its comment says U13 implies.
+// Residents can cancel only before In Progress (U13); contract.js TRANSITIONS lists all four
+// (agreed with Team 2, 2026-12-02).
 export const CANCELLABLE = [S.REQUESTED, S.PENDING_CONFIRMATION, S.ACCEPTED, S.CONFIRMED];
 export const canCancel = (status) => CANCELLABLE.includes(status);
 // A request nobody is booked for ends as Declined (marn, 2026-12-01): on-demand after this many
@@ -16,7 +16,7 @@ export const REQUEST_EXPIRY_MINUTES = 15;
 // A booked job that never started is cancelled this many hours after its time (on-demand: after it
 // was requested). Placeholder rule (marn, 2026-12-01): the PDF gives booked jobs no expiry.
 export const STALE_JOB_HOURS = 12;
-// How far ahead a job can be scheduled. The app offers 12 days.
+// How far ahead a job can be scheduled. The app offers the same 30 days.
 export const MAX_DAYS_AHEAD = 30;
 // Chat is for a live job: closed once it is cancelled, declined or completed.
 export const CHAT_CLOSED = [S.CANCELLED, S.DECLINED, S.COMPLETED];
@@ -65,6 +65,13 @@ export function validateBooking(body, now = new Date()) {
   const payment_method = b.payment_method ?? null;
   if (payment_method !== null && !['gcash', 'cash'].includes(payment_method))
     fields.payment_method = 'Choose GCash or cash.';
+  // U19: "Book this again" names the Manong from before (open item 48). Optional.
+  const preferred_aide_id = b.preferred_aide_id ?? null;
+  if (
+    preferred_aide_id !== null &&
+    !(typeof preferred_aide_id === 'string' && UUID.test(preferred_aide_id))
+  )
+    fields.preferred_aide_id = 'Choose a Manong from your past bookings.';
 
   if (Object.keys(fields).length) return { fields };
   const status = INITIAL_STATE[booking_type];
@@ -80,6 +87,7 @@ export function validateBooking(body, now = new Date()) {
       unit_id,
       symptoms,
       payment_method,
+      ...(preferred_aide_id && { preferred_aide_id }),
     },
   };
 }

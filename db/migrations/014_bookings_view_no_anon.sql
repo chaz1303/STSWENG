@@ -1,0 +1,11 @@
+-- Migration 014: MAIN ("mangjuan-dev"). Open item 47, agreed 2026-12-02 (marn with Team 2).
+-- usr_bookings_v runs with its owner's rights (SECURITY DEFINER), so anyone holding the public anon
+-- key could read every booking through it. Nobody reads it signed out, so anon loses SELECT.
+-- authenticated, service_role, aide_side and admin_side keep what they have.
+--
+-- Run it in the Supabase SQL editor (or as user_side, which owns the view). Safe to run twice.
+-- The full fix (ALTER VIEW ... SET (security_invoker = true)) waits until the other teams have read
+-- policies on usr_booking_status_history and usr_booking_charges; see open item 47.
+--
+-- To undo: GRANT SELECT ON public.usr_bookings_v TO anon;
+REVOKE SELECT ON public.usr_bookings_v FROM anon;

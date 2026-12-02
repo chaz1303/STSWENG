@@ -26,13 +26,13 @@ describe('shared contract (userStories.pdf p.2)', () => {
     expect(TRANSITIONS).toEqual({
       [ON_DEMAND]: {
         Requested: ['Accepted', 'Declined', 'Cancelled'],
-        Accepted: ['In Progress'],
+        Accepted: ['In Progress', 'Cancelled', 'Requested'],
         'In Progress': ['Billing'],
         Billing: ['Completed'],
       },
       [SCHEDULED]: {
-        'Pending Confirmation': ['Confirmed', 'Declined'],
-        Confirmed: ['In Progress', 'Cancelled'],
+        'Pending Confirmation': ['Confirmed', 'Declined', 'Cancelled'],
+        Confirmed: ['In Progress', 'Cancelled', 'Pending Confirmation'],
         'In Progress': ['Billing'],
         Billing: ['Completed'],
       },
@@ -42,6 +42,11 @@ describe('shared contract (userStories.pdf p.2)', () => {
   it('allows only listed transitions', () => {
     expect(canTransition(ON_DEMAND, 'Requested', 'Accepted')).toBe(true);
     expect(canTransition(SCHEDULED, 'Confirmed', 'Cancelled')).toBe(true);
+    // Agreed with Team 2 (2026-12-02): cancel before the job starts, and a Manong backing out.
+    expect(canTransition(ON_DEMAND, 'Accepted', 'Cancelled')).toBe(true);
+    expect(canTransition(SCHEDULED, 'Pending Confirmation', 'Cancelled')).toBe(true);
+    expect(canTransition(ON_DEMAND, 'Accepted', 'Requested')).toBe(true);
+    expect(canTransition(SCHEDULED, 'Confirmed', 'Pending Confirmation')).toBe(true);
     // No cancelling once work has started (U13).
     expect(canTransition(ON_DEMAND, 'In Progress', 'Cancelled')).toBe(false);
     expect(canTransition(SCHEDULED, 'In Progress', 'Cancelled')).toBe(false);

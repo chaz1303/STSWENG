@@ -249,6 +249,7 @@ function card(b, aide) {
       <dt>Duration</dt><dd>${esc(duration(b)) || '—'}</dd>
       <dt>Base price</dt><dd>${peso(b.base_price)}</dd>
       <dt>Their offer</dt><dd>${peso(b.price_offer)}</dd>
+      ${b.preferred_aide_id ? `<dt>Asked for</dt><dd>${esc(aides.find((a) => a.id === b.preferred_aide_id)?.full_name ?? 'a Manong from before')}</dd>` : ''}
       ${b.agreed_price != null ? `<dt>Agreed</dt><dd><b>${peso(b.agreed_price)}</b> with ${esc(b.aide?.full_name)}</dd>` : ''}
       ${b.total_amount != null ? `<dt>Total</dt><dd>${peso(b.total_amount)} <small class="muted">agreed + extra charges</small></dd>` : ''}
       ${b.report ? `<dt>Work report</dt><dd>${esc(b.report)}</dd>` : ''}

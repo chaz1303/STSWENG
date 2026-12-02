@@ -188,6 +188,8 @@ export function memoryStore() {
         reviewed_at: null,
         payment_status: null,
         report: null,
+        preferred_aide_id: null,
+        rating_skipped_at: null,
         ...b,
         address: formatUnitAddress(unitOut(units.find((u) => u.id === b.unit_id))),
         condo_id: units.find((u) => u.id === b.unit_id).condo_building_id,
@@ -261,6 +263,12 @@ export function memoryStore() {
         payment_method: r.payment_method ?? b.payment_method,
         reviewed_at: now(),
       });
+      return own(b);
+    },
+    async skipRating(resident_id, id) {
+      const b = bookings.find((x) => x.id === id && x.resident_id === resident_id);
+      if (!b || b.status !== 'Completed' || b.reviewed_at) return null;
+      b.rating_skipped_at = now();
       return own(b);
     },
     async findBooking(resident_id, id) {

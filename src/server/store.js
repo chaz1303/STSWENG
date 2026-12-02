@@ -43,6 +43,10 @@ const BOOKING = `b.booking_id AS id, lower(sc.name) AS category, b.service_type,
   CASE b.status WHEN '${ON_THE_WAY}' THEN 'on_the_way' WHEN '${ARRIVED}' THEN 'arrived' END AS aide_status,
   b.eta_minutes, rv.rating, rv.review, rv.reviewed_at, b.cancel_reason, b.booking_code AS code, b.report,
   b.created_at, b.updated_at,
+  -- Migration 015's optional columns (open items 48, 52), read through to_jsonb so these queries keep
+  -- working on a database that hasn't run it yet (they read as NULL there).
+  (to_jsonb(b) ->> 'preferred_aide_id')::uuid AS preferred_aide_id,
+  (to_jsonb(b) ->> 'rating_skipped_at')::timestamptz AS rating_skipped_at,
   (SELECT p.payment_status::text FROM usr_payments p WHERE p.booking_id = b.booking_id
    ORDER BY p.created_at DESC LIMIT 1) AS payment_status`;
 // Photos the resident added to the request (U04); file_url is the path in the chat-images bucket.
@@ -334,14 +338,25 @@ export function pgStore(getDb) {
     },
 
     // b.unit_id is one of the resident's saved units; b.service_category_id comes from findPrice.
-    createBooking(residentId, b) {
+    // preferred_aide_id is written only when given, so booking works before migration 015 is run.
+    async createBooking(residentId, b) {
+      try {
+        return await this.insertBooking(residentId, b);
+      } catch (e) {
+        // 42703 undefined_column: migration 015 isn't run here yet, so book without naming him.
+        if (e.code !== '42703' || !b.preferred_aide_id) throw e;
+        return this.insertBooking(residentId, { ...b, preferred_aide_id: null });
+      }
+    },
+    insertBooking(residentId, b) {
+      const pref = b.preferred_aide_id ? [b.preferred_aide_id] : [];
       return tx(
         (t) =>
           write(
             t,
             `INSERT INTO usr_bookings (resident_id, resident_address_id, service_category_id, service_type, booking_type,
-               status, scheduled_for, description, price_offer, symptoms, base_price, payment_method)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING booking_id`,
+               status, scheduled_for, description, price_offer, symptoms, base_price, payment_method${pref.length ? ', preferred_aide_id' : ''})
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12${pref.length ? ', $13' : ''}) RETURNING booking_id`,
             [
               residentId,
               b.unit_id,
@@ -355,6 +370,7 @@ export function pgStore(getDb) {
               b.symptoms,
               b.base_price,
               b.payment_method ?? null,
+              ...pref,
             ],
           ),
         resident(residentId),
@@ -508,6 +524,19 @@ export function pgStore(getDb) {
             r.payment_method,
           ]);
         return get(t, id, residentId);
+      }, resident(residentId));
+    },
+    // U16: "Skip for now" (open item 52): a completed, unrated job stops asking on every device.
+    skipRating(residentId, id) {
+      return tx(async (t) => {
+        const [row] = await t(
+          `UPDATE usr_bookings b SET rating_skipped_at = now()
+           WHERE booking_id = $1 AND resident_id = $2 AND status = $3
+             AND NOT EXISTS (SELECT 1 FROM usr_booking_reviews r WHERE r.booking_id = b.booking_id)
+           RETURNING booking_id`,
+          [id, residentId, S.COMPLETED],
+        );
+        return row ? get(t, id, residentId) : null;
       }, resident(residentId));
     },
     findBooking(residentId, id) {

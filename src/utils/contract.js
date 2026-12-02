@@ -24,19 +24,22 @@ export const BOOKING_STATES = Object.freeze({
 
 const S = BOOKING_STATES;
 
-// Exactly as written in the PDF. Not listed there, though U13 implies them:
-// on-demand Accepted -> Cancelled, scheduled Pending Confirmation -> Cancelled. Open with Team 2.
+// The PDF's state machine plus what both teams agreed (marn, 2026-12-02, open items 42 and 38):
+//  - U13: the resident may cancel any time before the job starts, so Accepted -> Cancelled and
+//    Pending Confirmation -> Cancelled too.
+//  - A booked Manong backing out returns the booking to Requested / Pending Confirmation, and the
+//    resident chooses to keep looking or cancel.
 // Billing (agreed by both PMs, 2026-11-30): after the job the Manong logs extra charges, then finishes.
 export const TRANSITIONS = Object.freeze({
   [BOOKING_TYPES.ON_DEMAND]: {
     [S.REQUESTED]: [S.ACCEPTED, S.DECLINED, S.CANCELLED],
-    [S.ACCEPTED]: [S.IN_PROGRESS],
+    [S.ACCEPTED]: [S.IN_PROGRESS, S.CANCELLED, S.REQUESTED],
     [S.IN_PROGRESS]: [S.BILLING],
     [S.BILLING]: [S.COMPLETED],
   },
   [BOOKING_TYPES.SCHEDULED]: {
-    [S.PENDING_CONFIRMATION]: [S.CONFIRMED, S.DECLINED],
-    [S.CONFIRMED]: [S.IN_PROGRESS, S.CANCELLED],
+    [S.PENDING_CONFIRMATION]: [S.CONFIRMED, S.DECLINED, S.CANCELLED],
+    [S.CONFIRMED]: [S.IN_PROGRESS, S.CANCELLED, S.PENDING_CONFIRMATION],
     [S.IN_PROGRESS]: [S.BILLING],
     [S.BILLING]: [S.COMPLETED],
   },
