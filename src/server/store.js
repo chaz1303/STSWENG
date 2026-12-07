@@ -195,6 +195,20 @@ export function pgStore(getDb) {
     findResident(id) {
       return one(`SELECT ${RESIDENT} FROM usr_residents WHERE resident_id = $1`, [id]);
     },
+    // Password reset. findResidentAuth also returns password_hash, for the server only. updatePassword
+    // only writes while the stored hash is still the one the reset link was issued against, so a link
+    // works once even when two requests race. Resolves to null when nothing was changed.
+    findResidentAuth(id) {
+      return one(`SELECT ${RESIDENT}, password_hash FROM usr_residents WHERE resident_id = $1`, [
+        id,
+      ]);
+    },
+    updatePassword(id, passwordHash, oldHash) {
+      return one(
+        `UPDATE usr_residents SET password_hash = $2 WHERE resident_id = $1 AND password_hash = $3 RETURNING resident_id AS id`,
+        [id, passwordHash, oldHash],
+      );
+    },
     // U02. Throws { taken } like createResident. username follows the mobile number (open item 33),
     // or the old number would stay taken for the next person who registers it.
     async updateResident(id, { full_name, email, mobile_number }) {

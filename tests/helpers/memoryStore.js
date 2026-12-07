@@ -105,6 +105,16 @@ export function memoryStore() {
       const r = residents.find((x) => x.id === id);
       return r ? pub(r) : null;
     },
+    async findResidentAuth(id) {
+      const r = residents.find((x) => x.id === id);
+      return r ? { ...r } : null; // a copy, like a row read from the database
+    },
+    async updatePassword(id, passwordHash, oldHash) {
+      const r = residents.find((x) => x.id === id);
+      if (!r || r.password_hash !== oldHash) return null;
+      r.password_hash = passwordHash;
+      return { id };
+    },
     async updateResident(id, fields) {
       const r = residents.find((x) => x.id === id);
       if (!r) return null;
