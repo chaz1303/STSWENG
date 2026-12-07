@@ -3,12 +3,17 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import {
   hashPassword,
+  passwordStamp,
+  signResetToken,
   signSignupToken,
   signToken,
+  validateForgot,
   validateLogin,
   validateProfile,
   validateRegister,
+  validateReset,
   verifyPassword,
+  verifyResetToken,
   verifySignupToken,
   verifyToken,
 } from '../services/auth.js';
@@ -42,6 +47,7 @@ import {
 import { MAX_UNITS, validateUnit } from '../services/units.js';
 import { BOOKING_STATES, canTransition } from '../utils/contract.js';
 import { getDb } from './db.js';
+import { mailerFromEnv } from './mailer.js';
 import { supabaseStorage } from './storage.js';
 import { pgStore } from './store.js';
 
@@ -51,6 +57,9 @@ const MOCK_AIDE_DIR = fileURLToPath(new URL('../mock-aide', import.meta.url));
 // Compared against when the account doesn't exist, so a wrong number takes as long as a wrong password.
 const DUMMY_HASH = hashPassword('no such resident');
 const TOO_MANY = 'Too many attempts. Please wait a few minutes and try again.';
+// The same answer whether or not the email has an account, so the form can't be used to find out.
+const RESET_SENT =
+  'If an account uses that email, a reset link is on its way. It works for 30 minutes.';
 
 const fail = (res, status, code, message, fields) =>
   res.status(status).json({ error: { code, message, ...(fields && { fields }) } });
@@ -142,6 +151,11 @@ export function createApp({
   googleClientId = process.env.GOOGLE_CLIENT_ID,
   googleClientSecret = process.env.GOOGLE_CLIENT_SECRET,
   exchangeGoogleCode = googleEmailFromCode,
+  // Password reset emails. null (nothing configured) keeps the route answering the same and logs the gap.
+  mailer = mailerFromEnv(),
+  appUrl = process.env.APP_URL,
+  // Reset emails per address per hour. Unknown addresses count too, so the limit reveals nothing.
+  resetEmailLimit = 3,
 } = {}) {
   const app = express();
   app.set('trust proxy', 1); // one proxy in front on the host, so req.ip is the client's address
@@ -236,6 +250,67 @@ export function createApp({
         `Incorrect ${value.email ? 'email' : 'mobile number'} or password. Please try again.`,
       );
     res.json({ token: signToken(resident.id, secret()), resident: publicResident(resident) });
+  });
+  // Password reset (U01). The link goes to the email on the account and opens the app at
+  // /#reset=<token>: the token sits in the fragment, so it never reaches a server log. It carries a
+  // stamp of the current password hash, so it works once and dies when the password changes.
+  const perResetEmail = counter(resetEmailLimit, 60 * 60 * 1000);
+  auth.post('/forgot-password', async (req, res) => {
+    const { value, fields } = validateForgot(req.body);
+    if (fields)
+      return fail(res, 400, 'VALIDATION_ERROR', 'Please check the highlighted fields.', fields);
+    const wait = perResetEmail.wait(value.email);
+    if (wait) return tooMany(res, wait);
+    perResetEmail.add(value.email);
+    // Answer first, then look the account up and send: a known address must not take longer to
+    // answer than an unknown one.
+    res.status(202).json({ ok: true, message: RESET_SENT });
+    try {
+      const resident = await store.findResidentForLogin({ email: value.email });
+      if (!resident) return;
+      if (!mailer || !appUrl) {
+        console.error(
+          'password reset asked for, but email sending is not set up (see .env.example)',
+        );
+        return;
+      }
+      const token = signResetToken(resident.id, resident.password_hash, secret());
+      await mailer.sendPasswordReset({
+        to: resident.email,
+        name: resident.full_name,
+        link: `${appUrl.replace(/\/+$/, '')}/#reset=${token}`,
+      });
+    } catch (e) {
+      console.error('password reset email failed:', e.code ?? e.message);
+    }
+  });
+  auth.post('/reset-password', async (req, res) => {
+    const { value, fields } = validateReset(req.body);
+    if (fields)
+      return fail(res, 400, 'VALIDATION_ERROR', 'Please check the highlighted fields.', fields);
+    const dead = () =>
+      fail(
+        res,
+        400,
+        'RESET_LINK_INVALID',
+        'This reset link has expired or was already used. Please ask for a new one.',
+      );
+    const t = verifyResetToken(value.token, secret());
+    if (!t) return dead();
+    const resident = await store.findResidentAuth(t.sub);
+    if (!resident || passwordStamp(resident.password_hash) !== t.pw) return dead();
+    // Read before the await: the write only goes through while the hash is still this one.
+    const oldHash = resident.password_hash;
+    const changed = await store.updatePassword(
+      resident.id,
+      await hashPassword(value.password),
+      oldHash,
+    );
+    if (!changed) return dead();
+    // A locked-out resident who just proved they own the email can try the new password at once.
+    perAccount.clear(resident.email);
+    perAccount.clear(resident.mobile_number);
+    res.json({ ok: true });
   });
   // Google sign-in (open item 40), server-side code flow: the browser goes to Google and back, and the
   // server swaps the code for the account's verified email. A resident with that email is signed in;

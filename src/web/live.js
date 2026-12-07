@@ -686,11 +686,34 @@ if (APP5) {
   };
 
   // ---------- sheets ----------
-  // Not built yet (ICM open items): password reset, reports, support chat, terms, vouchers.
+  // Not built yet (ICM open items): reports, support chat, terms, vouchers.
   const NO_SUPPORT5 = "Support isn't in the app yet. For a job, message your Manong from Bookings.";
   const NO_TERMS5 = "The terms and privacy policy aren't published yet.";
-  set5(SHEETS, 'forgot', () => `<h3>Forgot your password?</h3><p class="sub">Resetting a password in the app isn't available yet. Ask the Mang Juan team to reset it for you, then log in with the new one.</p>
-  <button class="btn primary" data-act="closeSheet">OK</button>`);
+  // Password reset (U01). "Forgot password?" asks the server to email a link; the link opens the app at
+  // /#reset=<token> and shows the reset5 sheet (see the DOMContentLoaded handler below).
+  const PW_HELP5 = 'Use at least 8 characters with an uppercase letter, a number and a special character.';
+  const labelled5 = (label) => `<label class="sub" style="display:block;margin:10px 0 4px">${label}</label>`;
+  const sheetErr5 = () => (st.sheet.err ? `<p class="f5err2" role="alert" style="margin:10px 0 0">${esc(st.sheet.err)}</p>` : '');
+  set5(SHEETS, 'forgot', () => {
+    if (st.sheet.sent) return `<h3>Check your email</h3><p class="sub">${esc(st.sheet.sent)}</p><p class="sub">Not there? Look in your spam folder, or try again in a few minutes.</p>
+    <button class="btn primary" data-act="closeSheet">Back to log in</button>`;
+    const typed = st.fpEmail ?? (String(st.loginId || '').includes('@') ? String(st.loginId).trim() : '');
+    return `<h3>Reset your password</h3><p class="sub">Enter the email you signed up with. We'll send you a link to set a new password.</p>
+    <div id="forgotForm"><input class="sheetin" type="email" data-model="fpEmail" value="${esc(typed)}" placeholder="name@email.com" maxlength="254" autocomplete="email" aria-label="Email" /></div>${sheetErr5()}
+    <div class="stack" style="margin-top:14px"><button class="btn primary" data-act="sendReset5" ${st.busy ? 'disabled' : ''}>Send reset link</button><button class="btn secondary" data-act="closeSheet">Cancel</button></div>`;
+  });
+  set5(SHEETS, 'reset5', () => `<h3>Choose a new password</h3><p class="sub">${PW_HELP5}</p>
+  <div id="resetForm">${labelled5('New password')}<input class="sheetin" type="password" data-model="rpPw" value="${esc(st.rpPw || '')}" maxlength="200" autocomplete="new-password" aria-label="New password" />
+  ${labelled5('Confirm new password')}<input class="sheetin" type="password" data-model="rpPw2" value="${esc(st.rpPw2 || '')}" maxlength="200" autocomplete="new-password" aria-label="Confirm new password" /></div>${sheetErr5()}
+  <div class="stack" style="margin-top:14px"><button class="btn primary" data-act="setNewPw5" ${st.busy ? 'disabled' : ''}>Save new password</button>${st.sheet.dead ? '<button class="btn secondary" data-act="sheet" data-arg="forgot">Send me a new link</button>' : '<button class="btn secondary" data-act="closeSheet">Cancel</button>'}</div>`);
+  // Opened from the email: flow5.js has already dropped the saved login, so the next sign-in is the new password.
+  addEventListener('DOMContentLoaded', () => {
+    const token = G5.get('reset');
+    if (!token) return;
+    Object.assign(st, { resetTok: token, user: null, api: false, rpPw: '', rpPw2: '' });
+    go('a-login', { reset: true, replace: true });
+    sheet('reset5');
+  });
   set5(SHEETS, 'report', () => `<h3>Report a problem</h3><p class="sub">Reports aren't in the app yet. For a problem with this job, tell your Manong in chat.</p>
   <div class="stack">${st.live && st.live.aide ? '<button class="btn primary" data-act="sheet" data-arg="chat">Message your Manong</button>' : ''}<button class="btn secondary" data-act="closeSheet">Close</button></div>`);
   set5(SHEETS, 'voucher', () => '<h3>Vouchers</h3><p class="sub">No vouchers yet.</p><button class="btn primary" data-act="closeSheet">OK</button>');
@@ -1033,6 +1056,50 @@ if (APP5) {
         render();
         shake('#unitForm');
         if (!st.u5err) err5(e);
+      });
+    },
+    sendReset5() {
+      const email = String(st.fpEmail ?? (String(st.loginId || '').includes('@') ? st.loginId : '')).trim();
+      if (!/^\S+@\S+\.\S+$/.test(email)) {
+        st.sheet.err = 'Enter the email you signed up with.';
+        render();
+        return shake('#forgotForm');
+      }
+      st.busy = true;
+      st.sheet.err = '';
+      render();
+      api5('POST', '/auth/forgot-password', { email }).then(({ message }) => {
+        st.busy = false;
+        sheet('forgot', { sent: message || 'If an account uses that email, a reset link is on its way.' });
+      }).catch((e) => {
+        st.busy = false;
+        if (st.sheet) st.sheet.err = e.offline ? "Can't reach the server right now. Please try again in a moment." : (e.fields && Object.values(e.fields)[0]) || e.message || 'Something went wrong. Please try again.';
+        render();
+        shake('#forgotForm');
+      });
+    },
+    setNewPw5() {
+      const pw = st.rpPw || '';
+      const weak = pw.length < 8 || pw.length > 200 || !/[A-Z]/.test(pw) || !/\d/.test(pw) || !/[^A-Za-z0-9]/.test(pw);
+      const err = weak ? PW_HELP5 : pw !== (st.rpPw2 || '') ? "The two passwords don't match." : !st.resetTok ? 'This reset link is not valid. Please ask for a new one.' : '';
+      if (err) {
+        st.sheet.err = err;
+        render();
+        return shake('#resetForm');
+      }
+      st.busy = true;
+      st.sheet.err = '';
+      render();
+      api5('POST', '/auth/reset-password', { token: st.resetTok, password: pw }).then(() => {
+        saveToken5(null);
+        Object.assign(st, { busy: false, sheet: null, rpPw: '', rpPw2: '', resetTok: null, loginPw: '', authErr: '' });
+        go('a-login', { reset: true, replace: true });
+        toast('Password changed. Log in with your new password.');
+      }).catch((e) => {
+        st.busy = false;
+        if (st.sheet) Object.assign(st.sheet, { err: e.offline ? "Can't reach the server right now. Please try again in a moment." : (e.fields && Object.values(e.fields)[0]) || e.message || 'Something went wrong. Please try again.', dead: e.code === 'RESET_LINK_INVALID' });
+        render();
+        shake('#resetForm');
       });
     },
     profile5() {

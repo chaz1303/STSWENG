@@ -1,5 +1,5 @@
 // Sign-up and log-in rules (U01). Pure functions: no database, no Express.
-import { createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 
 const b64 = (v) => Buffer.from(v).toString('base64url');
@@ -72,6 +72,25 @@ export function verifySignupToken(token, secret, now = Math.floor(Date.now() / 1
   return p?.purpose === 'google_signup' && typeof p.email === 'string' ? p : null;
 }
 
+// Password reset (U01): the link in the reset email carries this token. It lasts 30 minutes and holds a
+// stamp of the password it was issued against, so it stops working the moment the password changes:
+// one use, without a table. Its purpose differs from an access token, so neither works as the other.
+export const RESET_TTL = 30 * 60;
+export const passwordStamp = (stored) =>
+  createHash('sha256').update(String(stored)).digest('base64url').slice(0, 22);
+export function signResetToken(sub, stored, secret, now = Math.floor(Date.now() / 1000)) {
+  return signJwt(
+    { sub, purpose: 'password_reset', pw: passwordStamp(stored), iat: now, exp: now + RESET_TTL },
+    secret,
+  );
+}
+export function verifyResetToken(token, secret, now = Math.floor(Date.now() / 1000)) {
+  const p = readJwt(token, secret, now);
+  return p?.purpose === 'password_reset' && typeof p.sub === 'string' && typeof p.pw === 'string'
+    ? p
+    : null;
+}
+
 // One stored form per number, or 0917... and +63917... would both pass the UNIQUE check.
 // PH mobiles only for now (open item 17). Returns +639XXXXXXXXX or null.
 export function normalizeMobile(input) {
@@ -86,6 +105,8 @@ const MOBILE_HELP = 'Enter a Philippine mobile number, like 0917 123 4567.';
 // PRD-UO1: 8+ characters, an uppercase letter, a number and a special character.
 const strong = (p) =>
   p.length >= 8 && p.length <= 200 && /[A-Z]/.test(p) && /\d/.test(p) && /[^A-Za-z0-9]/.test(p);
+const PASSWORD_HELP =
+  'Use at least 8 characters with an uppercase letter, a number and a special character.';
 
 // Returns { value } when the body is valid, or { fields } naming each bad field.
 export function validateRegister(body) {
@@ -98,9 +119,7 @@ export function validateRegister(body) {
   if (!EMAIL.test(email) || email.length > 254) fields.email = 'Enter a valid email address.';
   if (!full_name || full_name.length > 100) fields.full_name = 'Enter your full name.';
   if (!mobile_number) fields.mobile_number = MOBILE_HELP;
-  if (!strong(password))
-    fields.password =
-      'Use at least 8 characters with an uppercase letter, a number and a special character.';
+  if (!strong(password)) fields.password = PASSWORD_HELP;
   return Object.keys(fields).length
     ? { fields }
     : { value: { email, full_name, mobile_number, password } };
@@ -144,4 +163,24 @@ export function validateLogin(body) {
   if (!password || password.length > 200) fields.password = 'Enter your password.';
   if (Object.keys(fields).length) return { fields };
   return { value: mobile_number ? { mobile_number, password } : { email, password } };
+}
+
+// Forgot password: the email the resident signed up with. Only the format is checked here, so the
+// answer never says whether an account exists.
+export function validateForgot(body) {
+  const email = str(body?.email).toLowerCase();
+  return EMAIL.test(email) && email.length <= 254
+    ? { value: { email } }
+    : { fields: { email: 'Enter the email you signed up with.' } };
+}
+
+// Reset password: the token from the email link and the new password, with the sign-up rule.
+export function validateReset(body) {
+  const b = body ?? {};
+  const fields = {};
+  const token = typeof b.token === 'string' ? b.token.trim() : '';
+  const password = typeof b.password === 'string' ? b.password : '';
+  if (!token || token.length > 2000) fields.token = 'This reset link is not valid.';
+  if (!strong(password)) fields.password = PASSWORD_HELP;
+  return Object.keys(fields).length ? { fields } : { value: { token, password } };
 }
