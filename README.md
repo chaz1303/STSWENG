@@ -16,6 +16,12 @@ Chat photos need `SUPABASE_URL` and `SUPABASE_SECRET_KEY` (the test project's se
 
 `reference/mang-juan-frontend.html` is a frozen, self-contained copy of the whole front end from before it was wired to the database (all flows, sample data, no server). Open it in a browser to check that nothing went missing.
 
+## Password reset (U01)
+
+"Forgot password?" on the log-in screen asks `POST /api/auth/forgot-password` for a reset link. The server answers `202` with the same message whether or not the email has an account, then emails the link `APP_URL/#reset=<token>` (30 minutes, one use). The page reads the token from the URL fragment, which never reaches a server log, and `POST /api/auth/reset-password` sets the new password (same strength rule as sign-up). Using a link, or any other change of password, kills every older link, and a successful reset lifts a log-in lockout. No table or migration is needed: the token carries a stamp of the current password hash.
+
+To send real emails set `RESEND_API_KEY`, `MAIL_FROM` and `APP_URL` (on Render too). Without them nothing is sent and the server logs a line. For local testing set `MAIL_MODE=console` and copy the link from the server log. The provider lives in `src/server/mailer.js`; swapping it means replacing that one function. Known gap: a log-in token issued before a reset stays valid until it expires (7 days), because access tokens are stateless.
+
 ## Folder map
 
 Initial folder strucutre for now for progress, used `feature/qa-pipeline` framework from QAs

@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
+  RESET_TTL,
   TOKEN_TTL,
   hashPassword,
   normalizeMobile,
+  passwordStamp,
+  signResetToken,
+  signSignupToken,
   signToken,
+  validateForgot,
   validateLogin,
   validateRegister,
+  validateReset,
   verifyPassword,
+  verifyResetToken,
   verifyToken,
 } from '../../src/services/auth.js';
 
@@ -125,5 +132,103 @@ describe('validateLogin', () => {
     expect(validateLogin({ password: 'x' }).fields).toHaveProperty('email');
     expect(validateLogin({ email: 'juan@example.com' }).fields).toHaveProperty('password');
     expect(validateLogin(undefined).fields).toBeDefined();
+  });
+});
+
+describe('password reset token', () => {
+  const NOW = 1_800_000_000;
+  const stored = 'scrypt$salt$hash';
+
+  it('verifies for the resident it was issued to, with the password stamp', () => {
+    const t = signResetToken('res-1', stored, SECRET, NOW);
+    expect(verifyResetToken(t, SECRET, NOW + 60)).toMatchObject({
+      sub: 'res-1',
+      purpose: 'password_reset',
+      pw: passwordStamp(stored),
+    });
+  });
+
+  it('lasts 30 minutes and no longer', () => {
+    const t = signResetToken('res-1', stored, SECRET, NOW);
+    expect(RESET_TTL).toBe(30 * 60);
+    expect(verifyResetToken(t, SECRET, NOW + RESET_TTL - 1)).not.toBeNull();
+    expect(verifyResetToken(t, SECRET, NOW + RESET_TTL + 1)).toBeNull();
+  });
+
+  it('is refused under another secret or when tampered with', () => {
+    const t = signResetToken('res-1', stored, SECRET, NOW);
+    expect(verifyResetToken(t, 'another-secret-another-secret-12345', NOW)).toBeNull();
+    const [h, , sig] = t.split('.');
+    const forged = Buffer.from(
+      JSON.stringify({ sub: 'res-2', purpose: 'password_reset', pw: 'x', exp: NOW + 999 }),
+    ).toString('base64url');
+    expect(verifyResetToken(`${h}.${forged}.${sig}`, SECRET, NOW)).toBeNull();
+    expect(verifyResetToken('not-a-token', SECRET, NOW)).toBeNull();
+    expect(verifyResetToken(undefined, SECRET, NOW)).toBeNull();
+  });
+
+  it('never works as a login token, and a login or Google token never works as a reset', () => {
+    const reset = signResetToken('res-1', stored, SECRET, NOW);
+    expect(verifyToken(reset, SECRET, NOW)).toBeNull();
+    expect(verifyResetToken(signToken('res-1', SECRET, NOW), SECRET, NOW)).toBeNull();
+    expect(verifyResetToken(signSignupToken('a@b.co', 'A', SECRET, NOW), SECRET, NOW)).toBeNull();
+  });
+
+  it('carries a stamp that changes with the stored password', () => {
+    expect(passwordStamp(stored)).toBe(passwordStamp(stored));
+    expect(passwordStamp(stored)).not.toBe(passwordStamp('scrypt$salt$other'));
+    expect(passwordStamp(stored)).not.toContain(stored);
+  });
+});
+
+describe('validateForgot', () => {
+  it('trims and lowercases the email', () => {
+    expect(validateForgot({ email: '  Juan@Example.COM ' })).toEqual({
+      value: { email: 'juan@example.com' },
+    });
+  });
+
+  it.each([
+    undefined,
+    null,
+    {},
+    { email: '' },
+    { email: 'juan.email.com' },
+    { email: 'a@b' },
+    { email: 42 },
+  ])('rejects %j', (body) => {
+    expect(validateForgot(body).fields.email).toBe('Enter the email you signed up with.');
+  });
+
+  it('rejects an email over 254 characters', () => {
+    expect(validateForgot({ email: `${'a'.repeat(250)}@x.co` }).fields).toBeDefined();
+  });
+});
+
+describe('validateReset', () => {
+  it('accepts a token and a strong password', () => {
+    expect(validateReset({ token: ' abc ', password: 'Secret#123' })).toEqual({
+      value: { token: 'abc', password: 'Secret#123' },
+    });
+  });
+
+  it.each([
+    ['too short', 'Ab#1'],
+    ['no uppercase', 'secret#123'],
+    ['no number', 'Secret#abc'],
+    ['no special character', 'Secret1234'],
+    ['over 200 characters', `Aa#1${'x'.repeat(200)}`],
+  ])('rejects a password with %s', (_why, password) => {
+    expect(validateReset({ token: 'abc', password }).fields.password).toMatch(/at least 8/);
+  });
+
+  it('rejects a missing, blank or oversized token', () => {
+    for (const token of [undefined, '', '   ', 'x'.repeat(2001)])
+      expect(validateReset({ token, password: 'Secret#123' }).fields.token).toBeDefined();
+  });
+
+  it('names both fields when both are bad, and copes with no body', () => {
+    expect(Object.keys(validateReset({}).fields).sort()).toEqual(['password', 'token']);
+    expect(validateReset(undefined).fields).toBeDefined();
   });
 });

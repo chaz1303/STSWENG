@@ -693,6 +693,8 @@ if (APP5) addEventListener('DOMContentLoaded', () => {
       return toast('Almost there: add your mobile number to finish signing up.');
     } else toast("Google sign-in didn't work. Please try again.");
   }
+  // Back from a password reset email: live.js shows the new-password sheet, and the next sign-in is the new password.
+  if (g.has('reset')) saveToken5(null);
   if (!token5() || !is5()) return;
   api5('GET', '/me').then(({ resident }) => {
     if (!is5()) return;
