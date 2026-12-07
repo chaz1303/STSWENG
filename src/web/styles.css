@@ -87,6 +87,9 @@ svg.i.fill {
   fill: currentColor;
   stroke: none;
 }
+/* Filled icons keep their outer strokes (calendar rings) and cut inner lines out in white. */
+svg.i.fill .keep { stroke: currentColor; }
+svg.i.fill .cut { stroke: #fff; }
 
 /* ---------- Side panel ---------- */
 .panel {

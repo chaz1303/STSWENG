@@ -459,8 +459,8 @@ export function createApp({
     const names = await store.listCondos();
     badFields(res, {
       building: names.length
-        ? `Mang Juan serves only ${names.join(', ')} for now.`
-        : 'Mang Juan does not serve any building yet.',
+        ? `Manong serves only ${names.join(', ')} for now.`
+        : 'Manong does not serve any building yet.',
     });
     return null;
   };

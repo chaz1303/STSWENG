@@ -10,7 +10,7 @@
 .f5 .f5logo { position: absolute; width: 323px; height: 224px; object-fit: cover; pointer-events: none; }
 .f5 .f5head { position: absolute; top: 135px; left: 18px; right: 15px; text-align: center; }
 .f5 .f5head h2 { margin: 0; font-size: 24px; line-height: 33px; font-weight: 800; letter-spacing: -0.6px; color: #111827; }
-.f5 .f5head h2 u { color: #d97706; text-decoration: underline 1px #d97706; text-underline-position: from-font; }
+.f5 .f5head h2 u { color: #b45309; text-decoration: none; }
 .f5 .f5head p { margin: 8px 0 0; font-size: 12px; line-height: 19.5px; font-weight: 500; color: #4b5563; }
 .f5 .f5glow { position: absolute; left: 87px; top: 292px; width: 208px; height: 208px; border-radius: 50%; background: rgba(252, 211, 77, 0.4); filter: blur(40px); }
 .f5 .f5hc { position: absolute; display: flex; align-items: center; padding: 11px; border-radius: 16px; background: rgba(255, 255, 255, 0.95); border: 1px solid #f3f4f6; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.05); }
@@ -39,10 +39,9 @@
 .f5 .f5proof { position: absolute; top: 587px; left: 0; right: 0; margin: 0; display: flex; justify-content: center; align-items: center; gap: 4px; font-size: 11px; line-height: 16.5px; font-weight: 500; color: #6b7280; }
 .f5 .f5proof b { color: #1f2937; font-weight: 700; }
 .f5 .f5wfoot { position: absolute; top: 615px; left: 17px; right: 16px; padding-top: 12px; display: flex; flex-direction: column; gap: 10px; }
-.f5 .f5start { position: relative; height: 45px; border-radius: 16px; background: #fbbf24; border-top: 1px solid #fde68a; box-shadow: 0 10px 25px -5px rgba(255, 202, 40, 0.4); display: flex; align-items: center; justify-content: center; font: 800 15px/22.5px var(--pjs); letter-spacing: -0.375px; color: #030712; }
-.f5 .f5start i { position: absolute; right: 24px; top: 10px; width: 24px; height: 24px; border-radius: 50%; background: rgba(0, 0, 0, 0.1); display: grid; place-items: center; }
-.f5 .f5have { height: 34px; border-radius: 16px; background: #fff; border: 1px solid #e5e7eb; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.05)); font: 700 14px/20px var(--pjs); letter-spacing: -0.35px; color: #111827; }
-.f5 .f5guest { padding: 8px 0 2px; font: 600 12px/16px var(--pjs); color: #6b7280; text-decoration: underline; text-underline-position: from-font; }
+.f5 .f5start { position: relative; height: 48px; border-radius: 999px; background: #181a1f; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1); display: flex; align-items: center; justify-content: center; font: 700 15px/22.5px var(--pjs); letter-spacing: -0.375px; color: #fff; }
+.f5 .f5start i { position: absolute; right: 12px; top: 10px; width: 28px; height: 28px; border-radius: 50%; background: #ffd230; display: grid; place-items: center; }
+.f5 .f5have { height: 48px; border-radius: 999px; background: #fff; border: 1px solid #e5e7eb; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.05)); font: 700 14px/20px var(--pjs); letter-spacing: -0.35px; color: #111827; }
 .f5 .f5legal { margin: 0; padding: 4px 16px 0; text-align: center; font-size: 10px; line-height: 12.5px; color: #9ca3af; }
 .f5 .f5legal button { font: 500 10px/12.5px var(--pjs); color: #4b5563; text-decoration: underline; text-underline-position: from-font; }
 
@@ -65,14 +64,13 @@
 .f5 .f5or { position: absolute; top: 8px; left: 0; right: 0; border-top: 1px solid rgba(64, 64, 64, 0.2); text-align: center; }
 .f5 .f5or span { position: relative; top: -9px; display: inline-block; background: #ffd230; padding: 0 12px; font-size: 12px; line-height: 16px; color: #404040; }
 .f5 .f5soc { position: absolute; top: 29px; left: 0; right: 0; display: flex; gap: 14px; }
-.f5 .f5soc button, .f5 .f5apple { flex: 1; height: 48px; border-radius: 999px; background: #fff; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.05)); display: flex; align-items: center; justify-content: center; gap: 8px; font: 700 14px/20px var(--ari); color: #262626; }
-.f5 .f5apple { position: absolute; top: 91px; left: 84px; width: 174px; flex: none; gap: 10px; border: 1px solid rgba(212, 196, 173, 0.4); font-size: 13px; line-height: 18px; color: #1a1c1a; }
+.f5 .f5soc button { flex: 1; height: 48px; border-radius: 999px; background: #fff; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.05)); display: flex; align-items: center; justify-content: center; gap: 8px; font: 700 14px/20px var(--ari); color: #262626; }
 .f5 .f5new { position: absolute; top: 754px; left: 16px; width: 342px; margin: 0; text-align: center; font: 400 12px/16px var(--ari); color: #171717; }
 .f5 .f5new button { font: 700 12px/16px var(--ari); text-decoration: underline; text-underline-position: from-font; color: #171717; }
 
 /* ---------- sign-up with OTP (frames 24:1863, 24:2351, 22:144) ---------- */
 .f5 .f5otp { font-family: var(--int); color: #000; }
-.f5 .f5bk { position: absolute; left: 20px; top: 47px; width: 35px; height: 35px; display: grid; place-items: center; }
+.f5 .f5bk { position: absolute; left: 12px; top: 39px; z-index: 2; width: 51px; height: 51px; display: grid; place-items: center; }
 .f5 .f5ttl0 { position: absolute; top: 55px; left: 0; right: 0; margin: 0; text-align: center; font: 600 16px/19px var(--int); }
 .f5 .f5lab0 { position: absolute; top: 144px; left: 18px; margin: 0; font-size: 16px; line-height: 19px; }
 .f5 .f5ccbox { position: absolute; left: 20px; top: 181px; width: 71px; height: 45px; }
@@ -98,9 +96,13 @@
 .f5 .f5exp { position: absolute; left: 22px; top: 400px; margin: 0; font-size: 16px; line-height: 23px; }
 .f5 .f5exp button { font: 700 16px/23px var(--int); }
 .f5 .f5reg { position: absolute; top: 120px; left: 20px; right: 20px; display: flex; flex-direction: column; }
-.f5 .f5reg label { font-size: 16px; line-height: 19px; margin: 14px 0 8px -2px; }
-.f5 .f5reg input { height: 45px; border: 0; outline: 0; border-radius: 12px; background: rgba(255, 255, 255, 0.5); box-shadow: 0 4px 4px rgba(0, 0, 0, 0.25); padding: 0 16px; font: 400 16px var(--int); }
-.f5 .f5reg input:focus { background: rgba(255, 255, 255, 0.8); }
+/* Same label, field and button as the log-in form (.f5form, .f5in, .f5login). */
+.f5 .f5reg { font-family: var(--ari); }
+.f5 .f5reg label { padding-left: 2px; margin: 16px 0 6px; font-size: 12px; line-height: 16px; font-weight: 700; color: #262626; }
+.f5 .f5reg input { height: 48px; border: 0; outline: 0; border-radius: 12px; background: #f4f4f6; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05); padding: 0 16px; font: 400 14px var(--ari); color: #171717; }
+.f5 .f5reg input::placeholder { color: #a3a3a3; }
+.f5 .f5reg input:focus { box-shadow: 0 0 0 2px #181a1f; }
+.f5 .f5reg .f5next { height: 52px; border-radius: 999px; background: #181a1f; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1); font: 700 16px/24px var(--ari); letter-spacing: 0.4px; }
 
 /* ---------- booking chrome shared by the new frames ---------- */
 /* Canopy is 144px tall in the booking frames. The two scheduled frames are Flow 4 captures and keep its taller canopy. */

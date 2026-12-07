@@ -154,7 +154,7 @@ describe('POST /api/bookings with U02 to U06 data', () => {
         .set(as(token))
         .send({ ...unit, building });
       expect(res.body.error.fields.building).toBe(
-        'Mang Juan serves only Avida Towers Prime Taft for now.',
+        'Manong serves only Avida Towers Prime Taft for now.',
       );
     }
     const u = (
