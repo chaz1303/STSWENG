@@ -2,9 +2,9 @@
 // Network first, so a new deploy shows up on the next load; the cache is only the offline fallback.
 // Requests to /api/ are never touched or cached.
 // Bump CACHE whenever SHELL changes, or installed apps keep the old list.
-const CACHE = 'mj-shell-v8';
+const CACHE = 'mj-shell-v9';
 const FONT_HOSTS = ['https://fonts.googleapis.com', 'https://fonts.gstatic.com'];
-const SHELL = ['./', 'index.html', 'styles.css', 'flow5.css', 'anim.css', 'anim.js', 'app.js', 'full.js', 'flow5.js', 'live.js', 'manifest.webmanifest', 'assets/png/icon-192.png', 'assets/png/icon-512.png', 'assets/png/icon-180.png'];
+const SHELL = ['./', 'index.html', 'styles.css', 'flow5.css', 'motion.css', 'js/main.js', 'js/dom.js', 'js/state.js', 'js/router.js', 'js/api.js', 'js/model.js', 'js/icons.js', 'js/ui.js', 'js/actions.js', 'js/screens/auth.js', 'js/screens/tabs.js', 'js/screens/book.js', 'js/screens/booking.js', 'js/screens/sheets.js', 'manifest.webmanifest', 'assets/png/icon-192.png', 'assets/png/icon-512.png', 'assets/png/icon-180.png', 'assets/f5/manong-logo.png', 'assets/illo-manong.png', 'assets/f5/ic-google.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

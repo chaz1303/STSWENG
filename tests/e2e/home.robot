@@ -23,4 +23,4 @@ Start Preview Server
 
 Reload And Expect Title
     Reload Page
-    Page Should Contain    Mang Juan
+    Page Should Contain    Manong

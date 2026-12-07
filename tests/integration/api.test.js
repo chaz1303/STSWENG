@@ -263,7 +263,7 @@ describe('everything else', () => {
   it('serves the prototype from the same origin', async () => {
     const res = await request(app).get('/');
     expect(res.status).toBe(200);
-    expect(res.text).toContain('flow5.js');
+    expect(res.text).toContain('js/main.js');
   });
   it('reports database health without leaking the error message', async () => {
     expect((await request(app).get('/api/health/db')).body).toEqual({ status: 'ok' });

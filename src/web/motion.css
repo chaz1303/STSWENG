@@ -1,0 +1,107 @@
+/* The new engine on the original look. styles.css and flow5.css are the original screens, untouched; this
+   file only adds what the engine brings: the boot screen, toasts outside the patched tree, sheet close,
+   screen slides (view transitions), live entrances and the bits of markup the old screens never had. */
+
+/* boot: the logo breathes on yellow until /api/me answers */
+.boot { position: absolute; inset: 0; display: grid; place-items: center; background: #ffd230; }
+.boot img { width: 200px; height: auto; animation: breathe 1.6s ease-in-out infinite; }
+@keyframes breathe { 50% { opacity: 0.6; } }
+
+/* main.js wraps every screen in .screen; .screen-body lets a screen return several top-level nodes */
+.screen > .flowbody { display: contents; }
+.phone a { color: inherit; text-decoration: none; }
+
+/* toasts live outside #app so a repaint never eats one; same pill as the original */
+#toasts { position: fixed; left: 0; right: 0; bottom: 110px; z-index: 90; display: grid; justify-items: center; gap: 8px; pointer-events: none; padding: 0 16px; }
+#toasts .toast { position: static; transform: none; animation: none; max-width: 330px; white-space: normal; text-align: center; transition: opacity 0.3s, translate 0.3s cubic-bezier(0.2, 0.8, 0.2, 1); }
+#toasts .toast.out { opacity: 0; translate: 0 8px; }
+
+/* sheet close: the engine sets .closing for 200ms, the original called it .leaving */
+.scrim.closing { pointer-events: none; animation: scrim-out 0.2s ease forwards; }
+.scrim.closing .sheet { animation: sheet-out 0.2s cubic-bezier(0.4, 0, 1, 1) forwards; }
+
+.sheet .field { display: block; margin: 10px 0 0; }
+.sheet .field > span { display: block; margin: 0 0 4px; color: var(--slate); font-size: 14px; }
+.sheet .field input, .sheet .field select, .sheet .field textarea { width: 100%; border: 1.5px solid var(--line); border-radius: 12px; min-height: 48px; padding: 12px 14px; font: inherit; font-size: 15px; outline: 0; background: #fff; }
+.sheet .field :is(input, select, textarea):focus { border: 2px solid var(--ink); }
+.sheet .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.sheet .form > .btn, .sheet .stack, .sheet > .btn { margin-top: 14px; }
+.sheet .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 6px; }
+.sheet .pass { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; background: #f4f4f4; border-radius: 14px; padding: 16px; margin-bottom: 16px; font-size: 14px; }
+.sheet .pass span { color: var(--slate); }
+.sheet .pass .code { grid-column: 1 / -1; text-align: center; font-size: 22px; letter-spacing: 0.08em; }
+.sheet .opt.on .i:last-child { color: var(--ink); }
+.btn.is-busy { opacity: 0.7; }
+.btn.is-busy span::after { content: '…'; }
+.link.center { display: block; margin: 10px auto 0; }
+
+/* form errors (the original showed them in .f5err2) */
+.f5err2, .sheet .error { color: #b3261e; font-size: 13px; font-weight: 600; margin: 8px 0 0; }
+.shake { animation: shake 0.36s ease; }
+@keyframes shake { 20%, 60% { translate: -6px 0; } 40%, 80% { translate: 6px 0; } }
+
+/* welcome: the headline lands once, letter by letter, then the wheel turns on its own */
+.f5 .f5head h2 .ch { display: inline-block; animation: ch-in 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both; animation-delay: calc(var(--i) * 22ms); }
+@keyframes ch-in { from { opacity: 0; translate: 0 40px; } }
+.f5 .f5head p, .f5 .f5wheel, .f5 .f5top, .f5 .f5pill, .f5 .f5proof, .f5 .f5wfoot > * { animation: rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) 0.45s both; }
+@keyframes rise { from { opacity: 0; translate: 0 14px; } }
+.f5 .f5wheel { position: absolute; left: 0; right: 0; top: 300px; height: 216px; }
+.f5 .f5wheel .f5wc { left: 50%; top: 50%; width: 252px; height: 62px; margin: -31px 0 0 -126px; box-sizing: border-box; cursor: pointer; transition: transform 0.7s cubic-bezier(0.65, 0, 0.35, 1), opacity 0.7s ease; }
+.f5 .f5wheel .f5wc.on { z-index: 1; cursor: default; }
+.f5 .f5wheel .f5wc .ic svg, .f5 .f5wheel .f5wc .ic img { width: 20px; height: 20px; }
+
+/* live entrances: only for things a tap or an update just added */
+@starting-style {
+  .f5offer, .bubble, .photos .ptile.has, .kv > div, .f4time { opacity: 0; scale: 0.94; }
+  .f4chip { opacity: 0; scale: 1.4; }
+}
+.f5offer, .bubble, .photos .ptile.has, .kv > div, .f4chip { transition: opacity 0.3s ease, scale 0.35s cubic-bezier(0.3, 1.5, 0.5, 1); }
+
+/* chat as its own screen, in the original bubbles */
+.chatscreen .chat { max-height: none; flex: 1; margin: 0; padding: 16px; overflow-y: auto; }
+.chatscreen .chatbar { padding: 10px 16px calc(16px + env(safe-area-inset-bottom)); background: #fff; border-top: 1px solid #eee; align-items: center; }
+.chatscreen .chatbar button, .chatscreen .chatbar label { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; flex: none; cursor: pointer; }
+.chatscreen .chatbar button[type='submit'] { background: var(--ink); color: #fff; }
+.chatscreen .chatbar button:disabled { opacity: 0.4; }
+.chatscreen .chatbar input[type='file'] { display: none; }
+.bubble time { display: block; font-size: 11px; opacity: 0.6; margin-top: 4px; }
+.bubble.pending { opacity: 0.6; }
+.bubble img { display: block; max-width: 200px; max-height: 240px; border-radius: 10px; }
+
+/* photos the resident added, in the original tile grid */
+.photos .ptile.has { position: relative; padding: 0; overflow: hidden; }
+.photos .ptile.has img { width: 100%; height: 100%; object-fit: cover; }
+.photos .ptile.has button { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; border-radius: 50%; background: rgba(0, 0, 0, 0.6); color: #fff; display: grid; place-items: center; }
+.photos .ptile.has button .i { width: 16px; height: 16px; }
+.photos label.ptile input { display: none; }
+
+/* the schedule picker inside Confirm (the original opened it in a sheet) */
+.f5sum .f4dates { overflow-x: auto; scrollbar-width: none; margin: 12px 0 0 44px; }
+.f5sum .f4times { margin: 10px 0 0 44px; }
+
+/* screen changes slide the way the resident moved */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 0.3s; animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1); }
+html[data-dir='fwd']::view-transition-old(root) { animation-name: out-left; }
+html[data-dir='fwd']::view-transition-new(root) { animation-name: in-right; }
+html[data-dir='back']::view-transition-old(root) { animation-name: out-right; }
+html[data-dir='back']::view-transition-new(root) { animation-name: in-left; }
+@keyframes in-right { from { translate: 40px 0; opacity: 0; } }
+@keyframes in-left { from { translate: -40px 0; opacity: 0; } }
+@keyframes out-left { to { translate: -40px 0; opacity: 0; } }
+@keyframes out-right { to { translate: 40px 0; opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}
+.sheet .grab { display: block; }
+
+/* sign up: the original split it over phone, code and details screens; here it is one form, so the
+   fields, button and Google row flow down the frame instead of sitting at fixed spots */
+.f5 .f5signup .f5reg { top: 92px; }
+.f5 .f5reg .f5next { position: static; width: auto; margin-top: 24px; }
+.f5 .f5reg .f5or { position: relative; top: 0; margin: 30px 0 14px; }
+.f5 .f5reg .f5soc { position: static; }
+.f5 .f5have-acc { margin: 18px 0 0; text-align: center; font: 400 12px/16px var(--ari); color: #171717; }
+.f5 .f5have-acc button { font: 700 12px/16px var(--ari); text-decoration: underline; color: #171717; }
+.f5 .f5reg .f5err2 { margin: 10px 0 0; }
+.abtn.is-busy, .f5login.is-busy { opacity: 0.7; }

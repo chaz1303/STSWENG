@@ -16,7 +16,7 @@ ${NAV_ITEMS}      css:nav[aria-label="Happy path"] ol li
 TC-07 Landing page shows the heading and ten steps
     Open App At    ${URL}/
     Wait Until Element Is Visible    css:h1
-    Element Text Should Be    css:h1    Mang Juan
+    Element Text Should Be    css:h1    Manong
     Expect Ten Steps
 
 TC-08 The register link shows the Register step
