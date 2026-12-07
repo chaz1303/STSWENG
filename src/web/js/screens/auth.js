@@ -42,7 +42,7 @@ export function welcome() {
     <div class="f5wfoot">
       <button class="f5start" data-on="goTo" data-arg="signup"><span>Get Started</span><i>${i5('ic-arrow')}</i></button>
       <button class="f5have" data-on="goTo" data-arg="login">I already have an account</button>
-      <p class="f5legal">By proceeding, you agree to Mang Juan's <button data-on="say" data-arg="The terms and privacy policy aren't published yet.">Terms of Service</button> &amp;<br /><button data-on="say" data-arg="The terms and privacy policy aren't published yet.">Privacy Policy</button>.</p>
+      <p class="f5legal">By proceeding, you agree to Manong's <button data-on="say" data-arg="The terms and privacy policy aren't published yet.">Terms of Service</button> &amp;<br /><button data-on="say" data-arg="The terms and privacy policy aren't published yet.">Privacy Policy</button>.</p>
     </div>
   </div>`;
 }

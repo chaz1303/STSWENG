@@ -407,9 +407,9 @@ export function receipt(id) {
   if (!d) return;
   const b = d.booking, rows = [['Booking', b.code || b.id.slice(0, 8)], ['Service', `${b.category} (${SIZE[b.service_type]?.name})`], ['Manong', d.aide?.full_name || '-'], ['Agreed price', peso(agreed(b))], ...d.charges.map((c) => [c.label, peso(c.amount)]), ['Total', peso(d.total)], ['Payment', `${b.payment_method === 'gcash' ? 'GCash' : 'Cash'}, ${b.payment_status === 'paid' ? 'paid' : 'not paid yet'}`]];
   const e = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
-  const doc = `<!doctype html><meta charset="utf-8"><title>Mang Juan receipt</title><style>body{font:15px/1.5 system-ui;max-width:460px;margin:32px auto;padding:0 16px}td{padding:8px 0;border-bottom:1px solid #ddd}td+td{text-align:right}</style><h1>Mang Juan receipt</h1><table style="width:100%;border-collapse:collapse">${rows.map(([k, v]) => `<tr><td>${e(k)}</td><td>${e(v)}</td></tr>`).join('')}</table>`;
+  const doc = `<!doctype html><meta charset="utf-8"><title>Manong receipt</title><style>body{font:15px/1.5 system-ui;max-width:460px;margin:32px auto;padding:0 16px}td{padding:8px 0;border-bottom:1px solid #ddd}td+td{text-align:right}</style><h1>Manong receipt</h1><table style="width:100%;border-collapse:collapse">${rows.map(([k, v]) => `<tr><td>${e(k)}</td><td>${e(v)}</td></tr>`).join('')}</table>`;
   const url = URL.createObjectURL(new Blob([doc], { type: 'text/html' }));
-  if (!window.open(url, '_blank')) Object.assign(document.createElement('a'), { href: url, download: 'mang-juan-receipt.html' }).click();
+  if (!window.open(url, '_blank')) Object.assign(document.createElement('a'), { href: url, download: 'manong-receipt.html' }).click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 

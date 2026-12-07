@@ -15,7 +15,7 @@ const TIER = {
 const BACK = (k) => ['home', `book/${k}`, `book/${k}/details`];
 const unitOf = () => st.units?.find((u) => u.id === st.unitId);
 const unitShort = (u) => `Unit ${u.unit_number}${u.tower ? ', ' + u.tower : ''}`;
-const foot = (cta) => html`<div class="afoot f5foot">${cta}<p class="small center" style="margin:0">Need tools or ladder? Mang Juan arrives fully equipped.</p></div>`;
+const foot = (cta) => html`<div class="afoot f5foot">${cta}<p class="small center" style="margin:0">Need tools or ladder? Manong arrives fully equipped.</p></div>`;
 
 const ready = (cat) => {
   const c = st.catalog?.find((x) => x.key === cat);

@@ -86,7 +86,7 @@ export function account() {
     <div class="f4lines">${say('Notifications', "Booking updates show in the app while it's open. Phone notifications aren't set up yet.")}${say('Language', 'English only for now', 'English')}</div>
     <h3 class="f4cap">Support</h3>
     <div class="f4lines">${say('Help and support', "Support isn't in the app yet. For a job, message your Manong from Bookings.")}${say('Terms and privacy', "The terms and privacy policy aren't published yet.")}</div>
-    <button class="f3-logout" data-on="logout">Log out</button><p class="f3-ver">Mang Juan</p>
+    <button class="f3-logout" data-on="logout">Log out</button><p class="f3-ver">Manong</p>
   </div>${tabbar('account')}</div>`;
 }
 

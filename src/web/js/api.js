@@ -48,7 +48,7 @@ export async function api(method, path, body) {
 
 // One line a person can act on, from any API failure.
 export const why = (e) =>
-  e?.offline ? "Can't reach Mang Juan right now. Check your connection and try again." : (e?.fields && Object.values(e.fields)[0]) || e?.message || 'Something went wrong. Try again.';
+  e?.offline ? "Can't reach Manong right now. Check your connection and try again." : (e?.fields && Object.values(e.fields)[0]) || e?.message || 'Something went wrong. Try again.';
 
 // Phone photos are bigger than the server's 2 MB: send a JPEG of at most 1600 px.
 export async function shrink(file) {

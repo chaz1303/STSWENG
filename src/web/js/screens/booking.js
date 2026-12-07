@@ -49,7 +49,7 @@ function finding(d) {
                 <button class="yes" data-on="accept" data-arg="${o.id}" ${raw(wait ? 'disabled' : '')}>${wait ? 'Booking…' : `Accept ${first(a.full_name)} (${peso(o.price)})`}${i5('ic-arrow-brown')}</button></div></article>`;
           })
         : html`<p class="f5wait">Manongs nearby are reviewing your request. Those who accept show up here, first come first listed.</p>`}
-      <button class="f5card f5warr" data-on="say" data-arg="If the same problem comes back within 7 days, your Manong returns and redoes the labor for free."><span class="ic">${i5('ic-warranty')}</span><span class="grow"><b>Mang Juan Labor Warranty</b><small>Every booking covers 7-day labor back guarantee</small></span>${i5('ic-chev')}</button>
+      <button class="f5card f5warr" data-on="say" data-arg="If the same problem comes back within 7 days, your Manong returns and redoes the labor for free."><span class="ic">${i5('ic-warranty')}</span><span class="grow"><b>Manong Labor Warranty</b><small>Every booking covers 7-day labor back guarantee</small></span>${i5('ic-chev')}</button>
     </div>
     <div class="f5cta"><button class="f5stop" data-on="askCancel" data-arg="${id}">${i5('ic-x-big')}<span>Cancel Request</span></button></div>`;
 }

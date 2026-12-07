@@ -12,11 +12,11 @@ const esc = (s) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
 
-export const RESET_SUBJECT = 'Reset your Mang Juan password';
+export const RESET_SUBJECT = 'Reset your Manong password';
 export const resetText = (name, link) =>
-  `Hi ${name},\n\nSomeone asked to reset the password for your Mang Juan account. Open this link within 30 minutes to choose a new one:\n\n${link}\n\nIf this wasn't you, ignore this email. Your password stays the same.\n\nMang Juan`;
+  `Hi ${name},\n\nSomeone asked to reset the password for your Manong account. Open this link within 30 minutes to choose a new one:\n\n${link}\n\nIf this wasn't you, ignore this email. Your password stays the same.\n\nManong`;
 export const resetHtml = (name, link) =>
-  `<p>Hi ${esc(name)},</p><p>Someone asked to reset the password for your Mang Juan account. Use the button within 30 minutes to choose a new one.</p>` +
+  `<p>Hi ${esc(name)},</p><p>Someone asked to reset the password for your Manong account. Use the button within 30 minutes to choose a new one.</p>` +
   `<p><a href="${esc(link)}" style="display:inline-block;padding:12px 20px;background:#f5a623;color:#111;text-decoration:none;border-radius:8px;font-weight:600">Choose a new password</a></p>` +
   `<p>If the button doesn't work, paste this link into your browser:<br>${esc(link)}</p>` +
   `<p>If this wasn't you, ignore this email. Your password stays the same.</p>`;
