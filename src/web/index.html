@@ -1,9 +1,10 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="app">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Mang Juan</title>
+    <meta name="description" content="Book a trusted Manong for repairs, cleaning, locks and moving in your condo unit." />
     <link rel="manifest" href="manifest.webmanifest" />
     <meta name="theme-color" content="#ffc72c" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -16,22 +17,15 @@
       href="https://fonts.googleapis.com/css2?family=Arimo:wght@400;700&family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
       rel="stylesheet"
     />
+    <!-- The look: the original screens' stylesheets. motion.css adds the new engine's transitions on top. -->
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="flow5.css" />
-    <link rel="stylesheet" href="anim.css" />
+    <link rel="stylesheet" href="motion.css" />
+    <script type="module" src="js/main.js"></script>
   </head>
   <body>
-    <aside class="panel" id="panel"></aside>
-    <main class="stage">
-      <p class="flow-badge" id="flowBadge"></p>
-      <div class="phone" id="phone" aria-live="polite"></div>
-      <p class="frame-name" id="frameName"></p>
-    </main>
-    <script src="app.js"></script>
-    <script src="full.js"></script>
-    <script src="flow5.js"></script>
-    <script src="live.js"></script>
-    <!-- built from src/anim by `npm run build:anim` -->
-    <script src="anim.js"></script>
+    <main class="stage"><div class="phone A f5" id="app"></div></main>
+    <div id="toasts" aria-live="polite"></div>
+    <noscript>Mang Juan needs JavaScript to book a Manong.</noscript>
   </body>
 </html>
