@@ -505,6 +505,9 @@ export function createApp({
       });
     if (!(await store.findUnit(req.residentId, value.unit_id)))
       return badFields(res, { unit_id: 'Choose one of your saved units.' });
+    // A Manong who left since the last booking just isn't named; the request still goes out.
+    if (value.preferred_aide_id && !(await store.findAide(value.preferred_aide_id)))
+      delete value.preferred_aide_id;
     const booking = await store.createBooking(req.residentId, {
       ...value,
       base_price: price.base_price,
@@ -697,6 +700,15 @@ export function createApp({
     if (booking) return res.json({ booking });
     if (!(await store.findBooking(req.residentId, req.params.id))) return bookingNotFound(res);
     fail(res, 409, 'CANNOT_REVIEW', 'You can rate a job once, after it is completed.');
+  });
+
+  // U16, U17: "Skip for now" on the order summary, remembered on every device (open item 52).
+  app.post('/api/bookings/:id/skip-rating', requireResident, async (req, res) => {
+    if (!validIds(req, res)) return;
+    const booking = await store.skipRating(req.residentId, req.params.id);
+    if (booking) return res.json({ booking });
+    if (!(await store.findBooking(req.residentId, req.params.id))) return bookingNotFound(res);
+    fail(res, 409, 'CANNOT_SKIP', 'Only a completed job that is not rated yet can be skipped.');
   });
 
   // Mock Mang Juan aide side, for testing the resident flow without Team 2's app. One shared key
