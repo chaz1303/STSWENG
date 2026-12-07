@@ -64,8 +64,7 @@ export function login() {
       <button class="f5login ${st.busy === 'login' ? 'is-busy' : ''}" type="submit" ${raw(st.busy === 'login' ? 'disabled' : '')}>${st.busy === 'login' ? 'Logging in…' : 'Log in'}</button>
     </form>
     <div class="f5alt"><div class="f5or"><span>or continue with</span></div>
-      <div class="f5soc"><button data-on="google">${i5('ic-google')}Google</button><button data-on="comingSoon" data-arg="Facebook">${i5('ic-facebook')}Facebook</button></div>
-      <button class="f5apple" data-on="comingSoon" data-arg="Apple">${i5('ic-apple')}Apple</button></div>
+      <div class="f5soc"><button data-on="google">${i5('ic-google')}Google</button></div></div>
     <p class="f5new">New to manong? <button data-on="goTo" data-arg="signup">Sign up</button></p>
   </div>`;
 }

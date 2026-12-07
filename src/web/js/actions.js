@@ -111,7 +111,6 @@ export function signup() {
 }
 
 export const google = () => (location.href = '/api/auth/google');
-export const comingSoon = (what) => toast(`${what} sign-in is coming soon. Use Google or your email.`);
 
 export function forgot() {
   const email = String(f().resetEmail ?? (String(f().id || '').includes('@') ? f().id : '')).trim();

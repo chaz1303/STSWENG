@@ -35,9 +35,11 @@ function screen() {
   const [a, b, c] = route().parts;
   if (!st.booted) return ['boot', html`<div class="boot"><img src="assets/f5/manong-logo.png" alt="manong" width="200" height="139" /></div>`, 'boot'];
   const TAB = { home: 'a-home', bookings: 'a-history', messages: 'a-messages', account: 'a-account' };
-  if (!a) return st.user ? ['home', tabs.home(), 'a-home'] : ['welcome', auth.welcome(), 'a-welcome'];
   if (a === 'login') return ['login', auth.login(), 'a-login'];
   if (a === 'signup') return ['signup', auth.signup(), 'a-signup'];
+  // Signed out, every other address shows the welcome screen; the API refuses their data anyway.
+  if (!st.user) return ['welcome', auth.welcome(), 'a-welcome'];
+  if (!a) return ['home', tabs.home(), 'a-home'];
   if (a === 'book' && b) return [`book-${c || 'size'}`, c === 'details' ? book.details(b) : c === 'confirm' ? book.confirm(b) : book.size(b), c === 'details' ? 'a-details' : c === 'confirm' ? 'a-confirm' : 'a-service'];
   if (a === 'b' && b && c === 'chat') return [`chat-${b}`, chat(b), 'a-chat'];
   if (a === 'b' && b) return [`b-${b}`, booking(b), frameOf(b)];
