@@ -32,9 +32,21 @@ const signJwt = (payload, secret) => {
   return `${head}.${body}.${sign(`${head}.${body}`, secret)}`;
 };
 
-export function signToken(sub, secret, now = Math.floor(Date.now() / 1000)) {
+export const passwordStamp = (stored) =>
+  createHash('sha256').update(String(stored)).digest('base64url').slice(0, 22);
+
+// `stored` is the resident's password hash. The token holds a stamp of it (like a reset token), so
+// changing the password ends every login made before it: the server compares the stamp on each request.
+export function signToken(sub, secret, now = Math.floor(Date.now() / 1000), stored = null) {
   return signJwt(
-    { sub, role: 'resident', purpose: 'access', iat: now, exp: now + TOKEN_TTL },
+    {
+      sub,
+      role: 'resident',
+      purpose: 'access',
+      ...(stored !== null && { pw: passwordStamp(stored) }),
+      iat: now,
+      exp: now + TOKEN_TTL,
+    },
     secret,
   );
 }
@@ -76,8 +88,6 @@ export function verifySignupToken(token, secret, now = Math.floor(Date.now() / 1
 // stamp of the password it was issued against, so it stops working the moment the password changes:
 // one use, without a table. Its purpose differs from an access token, so neither works as the other.
 export const RESET_TTL = 30 * 60;
-export const passwordStamp = (stored) =>
-  createHash('sha256').update(String(stored)).digest('base64url').slice(0, 22);
 export function signResetToken(sub, stored, secret, now = Math.floor(Date.now() / 1000)) {
   return signJwt(
     { sub, purpose: 'password_reset', pw: passwordStamp(stored), iat: now, exp: now + RESET_TTL },

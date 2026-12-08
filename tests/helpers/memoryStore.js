@@ -97,8 +97,9 @@ export function memoryStore() {
     },
     async findResidentForLogin({ email, mobile_number }) {
       return (
-        residents.find((r) => (email ? r.email === email : r.mobile_number === mobile_number)) ??
-        null
+        residents.find((r) =>
+          email ? r.email.toLowerCase() === email.toLowerCase() : r.mobile_number === mobile_number,
+        ) ?? null
       );
     },
     async findResident(id) {
@@ -289,7 +290,7 @@ export function memoryStore() {
       const b = bookings.find(
         (x) => x.id === id && x.resident_id === resident_id && from.includes(x.status),
       );
-      if (!b) return null;
+      if (!b || (to === 'Cancelled' && b.aide_status === 'arrived')) return null;
       b.status = to;
       if (cancelReason) b.cancel_reason = cancelReason;
       return own(b);

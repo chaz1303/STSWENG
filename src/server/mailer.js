@@ -52,6 +52,8 @@ export function consoleMailer(log = console.log) {
 export function mailerFromEnv(env = process.env, fetchImpl = fetch) {
   if (env.RESEND_API_KEY && env.MAIL_FROM)
     return resendMailer({ apiKey: env.RESEND_API_KEY, from: env.MAIL_FROM, fetchImpl });
-  if (env.MAIL_MODE === 'console') return consoleMailer();
+  // Console mode prints the reset link, which anyone who can read the log could use to take the
+  // account, so it is never honoured in production.
+  if (env.MAIL_MODE === 'console' && env.NODE_ENV !== 'production') return consoleMailer();
   return null;
 }
