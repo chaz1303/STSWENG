@@ -63,7 +63,7 @@ function tracking(d) {
   const pct = { Booked: 0.2, Confirmed: 0.25, 'On the way': 0.6, Arrived: 1 }[s.label] ?? 1;
   return html`${canopy('Live Manong Tracking', 'Updates as your Manong heads over and works.', { back: 'bookings', cat: b.category })}
     ${map()}
-    <div class="bsheet" style="max-height:480px"><div class="grab"></div>
+    <div class="bsheet" style="max-height:min(480px, calc(100% - 150px))"><div class="grab"></div>
       <div style="display:flex;justify-content:space-between;align-items:center"><div><h2>${head} <i></i></h2>
         <div style="color:#555;font-size:14px;margin-top:4px">${catName(b.category)} • ${tier(b)}</div></div>
         <span class="etapill">${icon('clock')}<span>${eta}</span></span></div>

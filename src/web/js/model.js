@@ -32,7 +32,8 @@ export function isLive(b, now = Date.now(), skipped = new Set()) {
   if ([...OPEN, ...BOOKED, ...WORKING].includes(b.status)) return true;
   return b.status === 'Completed' && Boolean(b.aide_id) && !b.reviewed_at && !b.rating_skipped_at && !skipped.has(b.id) && now - Date.parse(b.updated_at) < RATE_WINDOW_MS;
 }
-export const canCancel = (b) => CANCELLABLE.includes(b.status) && !b.aide_status;
+// Until the job starts, and not once the Manong is at the door (the server refuses it too).
+export const canCancel = (b) => CANCELLABLE.includes(b.status) && b.aide_status !== 'arrived';
 export const agreed = (b) => Number(b.agreed_price ?? b.price_offer ?? b.base_price ?? 0);
 
 // Where the booking is, as the resident reads it. `step` (0 to 4) drives the ticket's progress.

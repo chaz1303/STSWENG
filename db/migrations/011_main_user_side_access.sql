@@ -28,9 +28,14 @@ CREATE POLICY user_side_remove_request_photos ON public.aide_booking_attachments
   AS PERMISSIVE FOR DELETE TO user_side USING (file_url LIKE '%/request/%');
 
 -- Private folder for chat and request photos. The server uses the project's secret key and hands out
--- signed links, so it needs no storage rules. Same as 009's.
-INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-VALUES ('chat-images', 'chat-images', false, 2097152, ARRAY['image/jpeg', 'image/png', 'image/webp'])
-ON CONFLICT (id) DO NOTHING;
+-- signed links, so it needs no storage rules. Same as 009's. Skipped where Supabase Storage isn't set up
+-- (a bare Postgres, like CI's): every Supabase project has storage.buckets.
+DO $bucket$ BEGIN
+  IF to_regclass('storage.buckets') IS NOT NULL THEN
+    INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+    VALUES ('chat-images', 'chat-images', false, 2097152, ARRAY['image/jpeg', 'image/png', 'image/webp'])
+    ON CONFLICT (id) DO NOTHING;
+  END IF;
+END $bucket$;
 
 COMMIT;

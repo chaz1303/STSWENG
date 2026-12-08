@@ -7,7 +7,8 @@ const S = BOOKING_STATES;
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
 
 // Residents can cancel only before In Progress (U13); contract.js TRANSITIONS lists all four
-// (agreed with Team 2, 2026-12-02).
+// (agreed with Team 2, 2026-12-02). Once the Manong has arrived the store refuses it too (TC-25):
+// "Accepted" and "Confirmed" still cover On the way, but not Arrived.
 export const CANCELLABLE = [S.REQUESTED, S.PENDING_CONFIRMATION, S.ACCEPTED, S.CONFIRMED];
 export const canCancel = (status) => CANCELLABLE.includes(status);
 // A request nobody is booked for ends as Declined (marn, 2026-12-01): on-demand after this many

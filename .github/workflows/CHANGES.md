@@ -185,3 +185,73 @@ Each command below runs only the failing test, so the failure shows on its own.
 - **Message:** 6 × `it.todo`
 - **Why:** missing local/env dependency and harness. There is no test harness for the Postgres store yet, and Docker is not running locally. The `integration-pg` CI job only checks that the schema loads; that job has not been run anywhere yet.
 - **Reproduce:** `npx vitest run tests/integration/pg-store.test.js` lists the six cases as todo.
+
+## Update 2026-12-08: fixes after the first run, and a check against the live Supabase
+
+All 253 unit and integration tests now pass (`npm run lint`, `npm run build` and `npm audit` are clean). The Robot suites were not run here.
+
+| TC / item    | Fix                                                                                                                                               |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TC-44        | `mailerFromEnv` ignores `MAIL_MODE=console` when `NODE_ENV=production`.                                                                           |
+| TC-47        | `validateAvailability` also checks hours up to 23 and minutes up to 59 (`24:00` stays valid as an end time).                                      |
+| TC-25        | The resident can cancel while the Manong is on the way, not once he has arrived (store and the web `canCancel`). The test and the web now agree.  |
+| TC-26        | Log-in tokens carry the password stamp and `requireResident` checks it, so a password reset signs out older logins.                               |
+| TC-28        | Google emails are lower-cased and `findResidentForLogin` compares `lower(email)`, so a different letter case still finds the account.             |
+| TC-57        | In a browser, `/api/auth/google` without Google set up redirects to `/#google_error=failed` instead of a JSON 503 page.                           |
+| `home.robot` | Waits until the preview server answers before opening the browser.                                                                                |
+| (new)        | `skipRating` no longer returns a 500 on a database without migration 015's `rating_skipped_at`; the app already remembers the skip on the device. |
+
+### Live Supabase check (read-only report, 2026-12-08)
+
+Matches the app: every table, view, constraint, index, trigger and function the code uses exists, and all 32 data-health checks are 0 (the database holds no bookings or residents yet). Not matching, none fixable in code:
+
+- Migration 015 is not applied: `usr_bookings.preferred_aide_id` and `rating_skipped_at` are missing. The app copes (see above), but "Book this again" does not tell Team 2 which Manong, and "Skip for now" is per device.
+- `user_side` has no policy on `usr_payments` (migrations 011 and 013 are not applied there), so residents always see "not paid yet" and the mock aide cannot mark a job paid (it answers 503).
+- Migration 014 is not applied: `anon` can still `SELECT` from `usr_bookings_v`, a view that runs with its owner's rights, so anyone with the public anon key can read every booking.
+- All 3 Manongs are inactive with no accredited condo, so no request can be accepted yet.
+
+## Update 2026-12-08 (evening): re-check of the six failures, live and local
+
+Branch `fix/qa-failed-tcs` = `main` + `fix/qa-failures-and-live-db` (the dev's fixes above, which were **not yet in `main`**) + the two fixes below.
+
+### Live Render (https://mangjuan-userside.onrender.com)
+
+- **Render uses the test Supabase project.** Counter check with `pg_stat_statements`: the `/api/condos` query had run 55 times on test and 68 on main. After 7 requests to the live `/api/condos`, test read 62 (+7) and main stayed at 68. Both projects list the same one condo, so the condo list alone doesn't tell them apart. Test holds 5 residents and 2 bookings, main 0 and 0.
+- **Render still serves the code from before these fixes** (its `/js/model.js` has the old `canCancel`), so TC-25, TC-26, TC-28, TC-44 and TC-47 still fail there until this branch is merged to `main` and deployed. TC-57 can't be reproduced live, because Google sign-in is set up on Render (`/api/auth/google` redirects to Google).
+- Only checks that need no login were run live. The checks that need a login or the mock aide key (TC-25, TC-26, TC-28, TC-47) were run locally instead.
+
+### Two more fixes
+
+| TC    | Problem                                                                                                                                                                    | Fix                                                                                     |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| TC-57 | The server fix was not enough. The app sent `#google_error` to `#/home`, and the signed-out gate turned that into the welcome screen, so the resident lost the login form. | `src/web/js/actions.js`: `#google_error` now opens `#/login`, with the same message.    |
+| TC-51 | Test bug. The welcome buttons rise in after a 0.45 s entrance animation, and the test checked that they were visible straight away.                                        | `tests/e2e/app_smoke.robot`: wait until the buttons are visible, like the other suites. |
+
+### Local results on this branch
+
+- Vitest: 253 passed, 6 todo (TC-41). This includes TC-25, TC-26, TC-28, TC-44 and TC-47.
+- Robot, all suites: 15 passed, 1 skipped (TC-59, Lighthouse). TC-57 passes both checks.
+- ESLint and Prettier are clean on `src/` and `tests/`.
+
+### CI diagnosis (not fixed yet)
+
+1. **`unit` fails on `main`** (TC-44, TC-47), because the dev's fixes never reached `main`. Merging this branch fixes it, and `integration` (TC-25, TC-26, TC-28) will also pass after that.
+2. **`e2e`: TC-54, TC-55 and TC-56 ("no cancel once arrived") fail only on GitHub's Linux runner.** The error is `ElementClickInterceptedException` on the offer's **Accept** button at (230, 639). The click lands on the `<span>Cancel Request</span>` in the fixed `.f5cta` footer (`src/web/js/screens/booking.js`, `finding()`). Selenium scrolls the button to the bottom edge of the `.scroll` list, right under that footer. The window size on the runner puts the button there, but the local Windows window size doesn't. Possible fixes: add `scroll-padding-bottom` to `.f5find` so anything scrolled into view clears the footer (this also helps keyboard users), or scroll the button to the centre in the `Tap` keyword before clicking.
+3. **`integration-pg`: the schema fails to load.** The error is `psql:db/schema.sql:1423: ERROR: missing FROM-clause entry for table "usr_booking_charges"`. The policy "Aides can delete their own service Categories" on `aide_aides_service_categories` got the body of `usr_booking_charges`'s delete policy. On main it is `USING ((auth.uid() = aide_id))` (checked read-only in main's `pg_policies`). The job is skipped on `feature/**` pushes and `main` never got past `unit`, so no other run has shown this yet. It will fail on `main` once `unit` passes.
+4. TC-51 and TC-57 also failed on CI, for the same reasons as locally. They are fixed above.
+
+### CI fixes (`ci.yml` unchanged)
+
+- **`integration-pg`:** in `db/schema.sql`, the DELETE policies "Aides can delete their own service Categories" and "Aides can delete own booking charges" had swapped bodies. Both now match main's `pg_policies`. Checked locally by loading `schema.sql`, then 011 and 013, into an empty Postgres (PGlite, with Supabase's `auth` and `storage` stubbed): all three load. The old file gives CI's exact error.
+- **`e2e` (TC-54, TC-55, TC-56):** reproduced with a 704 px tall window. The fixed bars covered buttons that were on screen, so Selenium clicked the bar instead.
+  - `Tap` in `tests/e2e/resident_app.resource` now scrolls the button to the middle of its list before clicking.
+  - App bug found the same way: on phones shorter than about 700 px, the tracking sheet's top (the Manong card, Chat and Call) slid under the 144 px header. The sheet's height is now capped below the header (`booking.js` and the `a-found` rule in `flow5.css`).
+  - The four tests pass at 600, 704 and 844 px.
+- **`integration-pg`, second error:** `unrecognized privilege type "maintain"` at `schema.sql:1535`. Main runs Postgres 17.11, but the CI image is Postgres 15, and `MAINTAIN` only exists from Postgres 17. The 82 `GRANT MAINTAIN …` lines are removed from `schema.sql`. They were Supabase's default grants to `anon`, `authenticated` and `service_role`, and the app never uses them. `ci.yml` is left as it is.
+  - Checked on Postgres 16 (PGlite 0.2): the previous file gives CI's error, and the new one loads with 011 and 013.
+  - `schema.sql` now differs from main by these grants. If CI moves to a Postgres 17 image, they can go back in.
+- **`integration-pg`, third error:** `must be member of role "user_side"` at the `ALTER TABLE … OWNER TO user_side` lines. CI loads as `postgres`, which is not a superuser in the Supabase image. Two changes at the top of `schema.sql`:
+  - The role block makes the loading user a member of `user_side` if it isn't one already. Postgres 15 doesn't do this for a role's creator.
+  - It also grants main's schema rights: `USAGE, CREATE` on `public` to `user_side` (main's ACL shows `user_side=UC`), and `USAGE` to `admin_side` and `aide_side`. These are no-ops on main and the test project.
+  - Checked by loading as a non-superuser with only `CREATEROLE` on Postgres 16: the file loads with 011 and 013, and the old file gives the same ownership error. Postgres 15 itself could not be run here, so the next CI run is the real check.
+- **`integration-pg`, fourth error:** `schema.sql` now loads in CI. Migration 011 then failed with `relation "storage.buckets" does not exist`: the bare Supabase Postgres image has no Storage tables, since the Storage service creates them. The bucket insert now runs only when `storage.buckets` exists, so every Supabase project still gets the bucket. Checked both ways on Postgres 16 as a non-superuser: without `storage` it loads, and with `storage` the `chat-images` bucket is created.

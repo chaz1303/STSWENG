@@ -48,7 +48,15 @@ Tap
     [Arguments]    ${locator}
     [Documentation]    Click once the element is there and nothing (an opening sheet, an animation) covers it.
     Wait Until Page Contains Element    ${locator}
-    Wait Until Keyword Succeeds    10x    0.5s    Click Element    ${locator}
+    Wait Until Keyword Succeeds    10x    0.5s    Center And Click    ${locator}
+
+Center And Click
+    [Arguments]    ${locator}
+    [Documentation]    On a short window a button can sit on screen but under the fixed header or footer,
+    ...                and Selenium won't scroll it out. Scroll it to the middle of its list first.
+    ${el}=    Get WebElement    ${locator}
+    Execute Javascript    arguments[0].scrollIntoView({block: 'center'});    ARGUMENTS    ${el}
+    Click Element    ${el}
 
 New Resident Details
     ${n}=    Evaluate    random.randint(1000000, 9999999)    modules=random

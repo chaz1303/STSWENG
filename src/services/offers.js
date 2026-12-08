@@ -105,7 +105,12 @@ export function checkOffer(aide, booking, { availability, jobs = [], now = Date.
 export function validateAvailability(body) {
   const b = body ?? {};
   const fields = {};
-  const time = (v, max) => typeof v === 'string' && /^\d\d:\d\d$/.test(v) && hhmm(v) <= max;
+  // HH:MM on a 24-hour clock: hours up to 23 and minutes up to 59, except the end "24:00" (midnight).
+  const time = (v, max) =>
+    typeof v === 'string' &&
+    /^\d\d:\d\d$/.test(v) &&
+    (v === '24:00' || (Number(v.slice(0, 2)) <= 23 && Number(v.slice(3)) <= 59)) &&
+    hhmm(v) <= max;
   if (typeof b.on_demand !== 'boolean') fields.on_demand = 'Use true or false.';
   const days = Array.isArray(b.days) ? [...new Set(b.days)] : null;
   if (!days || days.some((d) => !Number.isInteger(d) || d < 0 || d > 6))

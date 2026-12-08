@@ -55,7 +55,9 @@ export async function boot() {
     st.resetToken = h.get('reset');
     history.replaceState(null, '', '#/login');
     st.sheet = { type: 'reset' };
-  } else if (h.has('google_token') || h.has('google_error')) history.replaceState(null, '', '#/home');
+  } else if (h.has('google_token')) history.replaceState(null, '', '#/home');
+  // A failed Google sign-in goes back to log-in, where the resident was, to retry or use email (TC-57).
+  else if (h.has('google_error')) history.replaceState(null, '', '#/login');
   if (token.get()) {
     try {
       const { resident } = await api('GET', '/me');
