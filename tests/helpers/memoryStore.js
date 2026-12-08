@@ -236,7 +236,6 @@ export function memoryStore() {
         charges: billed(id),
         messages: messages.filter((m) => m.booking_id === id && m.aide_id === b.aide_id),
         attachments: attachments.filter((a) => a.booking_id === id),
-        gate_pass: null,
       };
     },
     async acceptOffer(resident_id, bookingId, offerId) {

@@ -2,7 +2,7 @@
 import { html, raw } from '../dom.js';
 import { st } from '../state.js';
 import { btn, icon, field, error } from '../ui.js';
-import { PASSWORD_HELP, first } from '../model.js';
+import { PASSWORD_HELP } from '../model.js';
 
 const REASONS = ['Plans changed', 'Fixed it myself', 'Booked the wrong time', 'Other'];
 
@@ -61,14 +61,6 @@ export const SHEETS = {
   backout: (s) =>
     html`<h3>${s.who} can't make it</h3><p class="sub">Your request is open again. Keep looking for another Manong, or cancel. Nothing is charged.</p>
     <div class="stack">${btn('Keep looking', 'keepLooking')}${btn('Cancel request', 'askCancel', { arg: s.id, kind: 'secondary' })}</div>`,
-
-  pass: (s) => {
-    const d = st.detail[s.id], a = d?.aide;
-    return html`<h3>Lobby gate pass</h3><p class="sub">Show this to the guard at ${d?.booking.condo_name || 'your building'}.</p>
-      <div class="pass">${d?.gate_pass ? html`<b class="code">${d.gate_pass}</b>` : ''}<span>Manong</span><b>${a?.full_name || '—'}</b><span>Booking</span><b>${d?.booking.code || ''}</b><span>Unit</span><b>${d?.booking.address || ''}</b></div>
-      ${d?.gate_pass ? '' : html`<p class="sub">No pass code on file, so the guard checks ${first(a?.full_name) || 'his'} name against your booking.</p>`}
-      ${btn('Done', 'closeSheet')}`;
-  },
 
   news: () =>
     html`<h3>Updates</h3>${st.news.length
