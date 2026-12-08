@@ -1,4 +1,5 @@
-# CI plan (docs/CI_Plane.pdf §4, §8). Phases 1–4 are live; 5–7 are stubs for later sprints.
+# CI plan (docs/CI_Plane.pdf §4, §8). Phases 1–7. The deploy jobs (Phase 7) are skipped until the
+# repository variables STAGING_URL / PRODUCTION_URL and the deploy-hook secrets are set.
 name: mang-juan-user-ci
 
 on:
@@ -37,13 +38,21 @@ jobs:
         with: { node-version-file: .nvmrc, cache: npm }
       - run: npm ci
       - run: npm audit --audit-level=high
+      - name: Nightly only, a stricter audit
+        if: github.event_name == 'schedule'
+        run: npm audit --audit-level=moderate
 
-  # contract: # Phase 2. Compare src/utils/contract.js with Team 2's definitions once they publish them.
-  #   runs-on: ubuntu-latest
-  #   steps: ...
+  contract: # Phase 2. Pins the shared booking contract; compare with Team 2's once they publish it.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version-file: .nvmrc, cache: npm }
+      - run: npm ci
+      - run: npx vitest run tests/unit/contract.test.js tests/unit/contract-transitions.test.js
 
   build: # Phase 3
-    needs: [lint, audit]
+    needs: [lint, audit, contract]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -51,11 +60,10 @@ jobs:
         with: { node-version-file: .nvmrc, cache: npm }
       - run: npm ci
       - run: npm run build
-      # TODO: bundle size budget check (CI plan §4.4) once a budget is set.
       - uses: actions/upload-artifact@v4
         with: { name: dist, path: dist/ }
 
-  unit: # Phase 4
+  unit: # Phase 4. Also checks the bundle budget (CI plan §4.4) against the built dist/.
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -63,18 +71,94 @@ jobs:
       - uses: actions/setup-node@v5
         with: { node-version-file: .nvmrc, cache: npm }
       - run: npm ci
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: dist/ }
       - run: npx vitest run tests/unit --coverage
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: coverage, path: coverage/ }
 
-  # integration: # Phase 5. needs: unit; skip on feature pushes; DB service container from the shared schema.
-  #   if: github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/feature/')
-  #   steps: ... npx vitest run tests/integration
+  integration: # Phase 5. API tests on the in-memory store; no database needed.
+    needs: unit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version-file: .nvmrc, cache: npm }
+      - run: npm ci
+      - run: npx vitest run tests/integration
 
-  # e2e: # Phase 6. needs: integration; Robot Framework (requirements.txt) + Lighthouse CI.
-  #   steps:
-  #     - uses: actions/setup-python@v5
-  #     - run: pip install -r requirements.txt
-  #     - run: npm run test:e2e
-  #     - upload reports/e2e as an artifact
+  integration-pg: # Phase 5. The shared schema must load into a fresh Supabase Postgres.
+    needs: unit
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/feature/')
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: supabase/postgres:15.20.0.006
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -h localhost"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v5
+      - name: Load db/schema.sql, then main's separate migrations 011 and 013
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/schema.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/011_main_user_side_access.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/013_main_user_side_aide_access.sql
 
-  # deploy-staging: # Phase 7. needs: e2e; if: develop or release/*. Host undecided.
-  # deploy-production: # Phase 7. needs: e2e; if: main; environment: production (manual approval).
+  e2e: # Phase 6. Robot Framework against the built app.
+    needs: integration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version-file: .nvmrc, cache: npm }
+      - run: npm ci
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.13', cache: pip, cache-dependency-path: requirements.txt }
+      - run: pip install -r requirements.txt
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: e2e-reports, path: reports/e2e/ }
+
+  deploy-staging: # Phase 7. develop and release/* only.
+    needs: e2e
+    if: >-
+      github.event_name == 'push' && vars.STAGING_URL != '' &&
+      (github.ref == 'refs/heads/develop' || startsWith(github.ref, 'refs/heads/release/'))
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: Trigger the host's deploy hook
+        env:
+          DEPLOY_HOOK: ${{ secrets.STAGING_DEPLOY_HOOK }}
+        run: curl -fsS -X POST "$DEPLOY_HOOK"
+      - name: Smoke-test /api/health and /api/health/db
+        env:
+          APP_URL: ${{ vars.STAGING_URL }}
+        run: |
+          curl -fsS --retry 10 --retry-delay 15 --retry-all-errors "$APP_URL/api/health"
+          curl -fsS --retry 5 --retry-delay 10 --retry-all-errors "$APP_URL/api/health/db"
+
+  deploy-production: # Phase 7. main only; the production environment's reviewers approve it.
+    needs: e2e
+    if: github.event_name == 'push' && vars.PRODUCTION_URL != '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Trigger the host's deploy hook
+        env:
+          DEPLOY_HOOK: ${{ secrets.PRODUCTION_DEPLOY_HOOK }}
+        run: curl -fsS -X POST "$DEPLOY_HOOK"
+      - name: Smoke-test /api/health and /api/health/db
+        env:
+          APP_URL: ${{ vars.PRODUCTION_URL }}
+        run: |
+          curl -fsS --retry 10 --retry-delay 15 --retry-all-errors "$APP_URL/api/health"
+          curl -fsS --retry 5 --retry-delay 10 --retry-all-errors "$APP_URL/api/health/db"

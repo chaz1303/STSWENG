@@ -1,5 +1,5 @@
 // MCO4 automation test plan (Group 008): TC-04, password reset email validation.
-// The rest of the plan is in qa-plan-services.test.js. This case was left out until the reset feature
+// The rest of the plan is in services.test.js. This case was left out until the reset feature
 // existed; it checks validateForgot in src/services/auth.js, which POST /api/auth/forgot-password uses.
 import { describe, expect, it } from 'vitest';
 import { validateForgot } from '../../src/services/auth.js';
