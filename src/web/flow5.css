@@ -253,7 +253,7 @@
 .f5 .f5warr small { font-size: 12px; line-height: 16px; font-weight: 400; letter-spacing: 0; text-transform: none; color: #5f5e5e; }
 
 /* ---------- live tracking (frame 3333:4007): Flow 4 sheet over the Figma map card ---------- */
-.f5[data-s='a-found'] .bsheet { max-height: 465px !important; border-radius: 28px 28px 0 0; padding: 12px 12px 34px; }
+.f5[data-s='a-found'] .bsheet { max-height: min(465px, calc(100% - 150px)) !important; /* stays below the 144px header on short phones */ border-radius: 28px 28px 0 0; padding: 12px 12px 34px; }
 .f5[data-s='a-found'] .etapill { white-space: nowrap; flex: none; }
 
 /* ---------- order summary (frames 3225:3766, 3333:4637) and cancelled (3333:4635, 3333:4633) ---------- */

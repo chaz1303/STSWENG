@@ -1418,9 +1418,7 @@ CREATE POLICY "Aides can read own profile" ON public.aide_aides AS PERMISSIVE FO
 CREATE POLICY "Aides can update own profile" ON public.aide_aides AS PERMISSIVE FOR UPDATE TO authenticated USING ((auth.uid() = id)) WITH CHECK ((auth.uid() = id));
 CREATE POLICY "Allow public read access" ON public.aide_aides AS PERMISSIVE FOR SELECT TO PUBLIC USING (true);
 CREATE POLICY "Inserting an Aide" ON public.aide_aides AS PERMISSIVE FOR INSERT TO PUBLIC WITH CHECK (true);
-CREATE POLICY "Aides can delete their own service Categories" ON public.aide_aides_service_categories AS PERMISSIVE FOR DELETE TO authenticated USING (EXISTS ( SELECT 1
-   FROM usr_bookings b
-  WHERE ((b.booking_id = usr_booking_charges.booking_id) AND (b.aide_id = auth.uid()))));
+CREATE POLICY "Aides can delete their own service Categories" ON public.aide_aides_service_categories AS PERMISSIVE FOR DELETE TO authenticated USING ((auth.uid() = aide_id));
 CREATE POLICY "Aides can insert their own service Categories" ON public.aide_aides_service_categories AS PERMISSIVE FOR INSERT TO authenticated WITH CHECK ((auth.uid() = aide_id));
 CREATE POLICY "Aides can read their own service Categories" ON public.aide_aides_service_categories AS PERMISSIVE FOR SELECT TO authenticated USING ((auth.uid() = aide_id));
 CREATE POLICY "Aides can update their own service Categories" ON public.aide_aides_service_categories AS PERMISSIVE FOR UPDATE TO authenticated USING ((auth.uid() = aide_id)) WITH CHECK ((auth.uid() = aide_id));
@@ -1432,7 +1430,9 @@ CREATE POLICY "Residents can read assigned active aide location" ON public.aide_
   WHERE ((b.aide_id = aide_locations.aide_id) AND (b.resident_id = auth.uid()) AND (b.status = ANY (ARRAY['Accepted'::text, 'Confirmed'::text, 'On the way'::text, 'Arrived'::text, 'In Progress'::text]))))));
 CREATE POLICY aide_side_manage_locations ON public.aide_locations AS PERMISSIVE FOR ALL TO aide_side USING (true) WITH CHECK (true);
 CREATE POLICY "Authenticated can read service categories" ON public.aide_service_categories AS PERMISSIVE FOR SELECT TO authenticated USING (true);
-CREATE POLICY "Aides can delete own booking charges" ON public.usr_booking_charges AS PERMISSIVE FOR DELETE TO authenticated USING ((auth.uid() = aide_id));
+CREATE POLICY "Aides can delete own booking charges" ON public.usr_booking_charges AS PERMISSIVE FOR DELETE TO authenticated USING (EXISTS ( SELECT 1
+   FROM usr_bookings b
+  WHERE ((b.booking_id = usr_booking_charges.booking_id) AND (b.aide_id = auth.uid()))));
 CREATE POLICY "Aides can insert own booking charges" ON public.usr_booking_charges AS PERMISSIVE FOR INSERT TO authenticated WITH CHECK (EXISTS ( SELECT 1
    FROM usr_bookings b
   WHERE ((b.booking_id = usr_booking_charges.booking_id) AND (b.aide_id = auth.uid()))));
