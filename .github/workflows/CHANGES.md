@@ -247,3 +247,6 @@ Branch `fix/qa-failed-tcs` = `main` + `fix/qa-failures-and-live-db` (the dev's f
   - `Tap` in `tests/e2e/resident_app.resource` now scrolls the button to the middle of its list before clicking.
   - App bug found the same way: on phones shorter than about 700 px, the tracking sheet's top (the Manong card, Chat and Call) slid under the 144 px header. The sheet's height is now capped below the header (`booking.js` and the `a-found` rule in `flow5.css`).
   - The four tests pass at 600, 704 and 844 px.
+- **`integration-pg`, second error:** `unrecognized privilege type "maintain"` at `schema.sql:1535`. Main runs Postgres 17.11, but the CI image is Postgres 15, and `MAINTAIN` only exists from Postgres 17. The 82 `GRANT MAINTAIN …` lines are removed from `schema.sql`. They were Supabase's default grants to `anon`, `authenticated` and `service_role`, and the app never uses them. `ci.yml` is left as it is.
+  - Checked on Postgres 16 (PGlite 0.2): the previous file gives CI's error, and the new one loads with 011 and 013.
+  - `schema.sql` now differs from main by these grants. If CI moves to a Postgres 17 image, they can go back in.
