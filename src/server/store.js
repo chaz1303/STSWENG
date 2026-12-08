@@ -191,7 +191,10 @@ export function pgStore(getDb) {
     // The only method that returns password_hash. It never leaves the server.
     findResidentForLogin({ email, mobile_number }) {
       return email
-        ? one(`SELECT ${RESIDENT}, password_hash FROM usr_residents WHERE email = $1`, [email])
+        ? one(
+            `SELECT ${RESIDENT}, password_hash FROM usr_residents WHERE lower(email) = lower($1)`,
+            [email],
+          )
         : one(`SELECT ${RESIDENT}, password_hash FROM usr_residents WHERE mobile_number = $1`, [
             mobile_number,
           ]);
@@ -541,31 +544,41 @@ export function pgStore(getDb) {
       }, resident(residentId));
     },
     // U16: "Skip for now" (open item 52): a completed, unrated job stops asking on every device.
-    skipRating(residentId, id) {
-      return tx(async (t) => {
-        const [row] = await t(
-          `UPDATE usr_bookings b SET rating_skipped_at = now()
-           WHERE booking_id = $1 AND resident_id = $2 AND status = $3
-             AND NOT EXISTS (SELECT 1 FROM usr_booking_reviews r WHERE r.booking_id = b.booking_id)
-           RETURNING booking_id`,
-          [id, residentId, S.COMPLETED],
-        );
-        return row ? get(t, id, residentId) : null;
-      }, resident(residentId));
+    async skipRating(residentId, id) {
+      try {
+        return await tx(async (t) => {
+          const [row] = await t(
+            `UPDATE usr_bookings b SET rating_skipped_at = now()
+             WHERE booking_id = $1 AND resident_id = $2 AND status = $3
+               AND NOT EXISTS (SELECT 1 FROM usr_booking_reviews r WHERE r.booking_id = b.booking_id)
+             RETURNING booking_id`,
+            [id, residentId, S.COMPLETED],
+          );
+          return row ? get(t, id, residentId) : null;
+        }, resident(residentId));
+      } catch (e) {
+        if (e.code !== '42703') throw e;
+        // 42703 undefined_column: migration 015 isn't run here, so there is nowhere to remember the
+        // skip. The app keeps it on the device, so answer as if it was saved.
+        const b = await get(q, id, residentId);
+        return b && b.status === S.COMPLETED && !b.reviewed_at ? b : null;
+      }
     },
     findBooking(residentId, id) {
       return get(q, id, residentId);
     },
     // Changes the status only if it is still one of `from`, so two requests can't both win.
-    // cancelReason is saved only when given (the resident's cancel).
+    // cancelReason is saved only when given (the resident's cancel). A resident can cancel while the
+    // Manong is on the way, but not once he has arrived (TC-25): he is at the door.
     setBookingStatus(residentId, id, from, to, cancelReason = null) {
+      const states = dbStates(from).filter((s) => !(to === S.CANCELLED && s === ARRIVED));
       return tx(
         (t) =>
           write(
             t,
             `UPDATE usr_bookings SET status = $4, cancel_reason = COALESCE($5, cancel_reason)
              WHERE booking_id = $1 AND resident_id = $2 AND status = ANY($3) RETURNING booking_id`,
-            [id, residentId, dbStates(from), to, cancelReason],
+            [id, residentId, states, to, cancelReason],
             residentId,
           ),
         resident(residentId),

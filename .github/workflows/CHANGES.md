@@ -185,3 +185,27 @@ Each command below runs only the failing test, so the failure shows on its own.
 - **Message:** 6 × `it.todo`
 - **Why:** missing local/env dependency and harness. There is no test harness for the Postgres store yet, and Docker is not running locally. The `integration-pg` CI job only checks that the schema loads; that job has not been run anywhere yet.
 - **Reproduce:** `npx vitest run tests/integration/pg-store.test.js` lists the six cases as todo.
+
+## Update 2026-12-08: fixes after the first run, and a check against the live Supabase
+
+All 253 unit and integration tests now pass (`npm run lint`, `npm run build` and `npm audit` are clean). The Robot suites were not run here.
+
+| TC / item    | Fix                                                                                                                                               |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TC-44        | `mailerFromEnv` ignores `MAIL_MODE=console` when `NODE_ENV=production`.                                                                           |
+| TC-47        | `validateAvailability` also checks hours up to 23 and minutes up to 59 (`24:00` stays valid as an end time).                                      |
+| TC-25        | The resident can cancel while the Manong is on the way, not once he has arrived (store and the web `canCancel`). The test and the web now agree.  |
+| TC-26        | Log-in tokens carry the password stamp and `requireResident` checks it, so a password reset signs out older logins.                               |
+| TC-28        | Google emails are lower-cased and `findResidentForLogin` compares `lower(email)`, so a different letter case still finds the account.             |
+| TC-57        | In a browser, `/api/auth/google` without Google set up redirects to `/#google_error=failed` instead of a JSON 503 page.                           |
+| `home.robot` | Waits until the preview server answers before opening the browser.                                                                                |
+| (new)        | `skipRating` no longer returns a 500 on a database without migration 015's `rating_skipped_at`; the app already remembers the skip on the device. |
+
+### Live Supabase check (read-only report, 2026-12-08)
+
+Matches the app: every table, view, constraint, index, trigger and function the code uses exists, and all 32 data-health checks are 0 (the database holds no bookings or residents yet). Not matching, none fixable in code:
+
+- Migration 015 is not applied: `usr_bookings.preferred_aide_id` and `rating_skipped_at` are missing. The app copes (see above), but "Book this again" does not tell Team 2 which Manong, and "Skip for now" is per device.
+- `user_side` has no policy on `usr_payments` (migrations 011 and 013 are not applied there), so residents always see "not paid yet" and the mock aide cannot mark a job paid (it answers 503).
+- Migration 014 is not applied: `anon` can still `SELECT` from `usr_bookings_v`, a view that runs with its owner's rights, so anyone with the public anon key can read every booking.
+- All 3 Manongs are inactive with no accredited condo, so no request can be accepted yet.

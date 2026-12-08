@@ -208,18 +208,20 @@ export function createApp({
     if (fields)
       return fail(res, 400, 'VALIDATION_ERROR', 'Please check the highlighted fields.', fields);
     const { password, ...rest } = value;
+    const password_hash = await hashPassword(password);
     try {
       // shortcut: no email or SMS service yet (open items 15, 24), so new accounts are marked verified
       // on both. Set these to false once the verification links and codes are sent.
       const resident = await store.createResident({
         ...rest,
-        password_hash: await hashPassword(password),
+        password_hash,
         is_verified_email: true,
         is_verified_number: true,
       });
-      res
-        .status(201)
-        .json({ token: signToken(resident.id, secret()), resident: publicResident(resident) });
+      res.status(201).json({
+        token: signToken(resident.id, secret(), undefined, password_hash),
+        resident: publicResident(resident),
+      });
     } catch (e) {
       if (e.taken === 'email')
         return fail(res, 409, 'EMAIL_TAKEN', 'An account with this email address already exists.');
@@ -249,7 +251,10 @@ export function createApp({
         'INVALID_CREDENTIALS',
         `Incorrect ${value.email ? 'email' : 'mobile number'} or password. Please try again.`,
       );
-    res.json({ token: signToken(resident.id, secret()), resident: publicResident(resident) });
+    res.json({
+      token: signToken(resident.id, secret(), undefined, resident.password_hash),
+      resident: publicResident(resident),
+    });
   });
   // Password reset (U01). The link goes to the email on the account and opens the app at
   // /#reset=<token>: the token sits in the fragment, so it never reaches a server log. It carries a
@@ -318,7 +323,12 @@ export function createApp({
   // The app gets either token in the URL fragment, which never reaches a server.
   const googleRedirect = () => `${process.env.APP_URL ?? ''}/api/auth/google/callback`;
   auth.get('/google', (req, res) => {
-    if (!googleClientId) return fail(res, 503, 'NOT_CONFIGURED', 'Google sign-in is not set up.');
+    if (!googleClientId) {
+      // A browser pressing the Google button goes back to the app with its usual message, not to a raw
+      // JSON error page. Anything else (a script, a test) still gets the 503.
+      if (req.get('accept')?.includes('text/html')) return res.redirect('/#google_error=failed');
+      return fail(res, 503, 'NOT_CONFIGURED', 'Google sign-in is not set up.');
+    }
     const state = randomBytes(24).toString('base64url');
     res.cookie('g_state', state, {
       httpOnly: true,
@@ -351,9 +361,15 @@ export function createApp({
       googleRedirect(),
     );
     if (!google) return back('google_error', 'failed');
-    const resident = await store.findResidentForLogin({ email: google.email });
-    if (resident) return back('google_token', signToken(resident.id, secret()));
-    back('google_signup', signSignupToken(google.email, google.name, secret()), google);
+    // Emails are stored in lower case, whatever case Google sends.
+    const email = google.email.toLowerCase();
+    const resident = await store.findResidentForLogin({ email });
+    if (resident)
+      return back(
+        'google_token',
+        signToken(resident.id, secret(), undefined, resident.password_hash),
+      );
+    back('google_signup', signSignupToken(email, google.name, secret()), { ...google, email });
   });
   auth.post('/google/register', async (req, res) => {
     const google = verifySignupToken(req.body?.signup_token, secret());
@@ -368,16 +384,18 @@ export function createApp({
     try {
       // No password: this resident signs in with Google. The random one is never shown, so it can't be
       // guessed. Same verification shortcut as /register (open items 15, 24).
+      const password_hash = await hashPassword(randomBytes(32).toString('base64url'));
       const resident = await store.createResident({
         ...value,
-        email: google.email,
-        password_hash: await hashPassword(randomBytes(32).toString('base64url')),
+        email: google.email.toLowerCase(),
+        password_hash,
         is_verified_email: true,
         is_verified_number: true,
       });
-      res
-        .status(201)
-        .json({ token: signToken(resident.id, secret()), resident: publicResident(resident) });
+      res.status(201).json({
+        token: signToken(resident.id, secret(), undefined, password_hash),
+        resident: publicResident(resident),
+      });
     } catch (e) {
       if (e.taken === 'email')
         return fail(res, 409, 'EMAIL_TAKEN', 'An account with this email address already exists.');
@@ -415,10 +433,14 @@ export function createApp({
   });
 
   // Everything below needs a valid access token.
-  const requireResident = (req, res, next) => {
+  // A login also has to match the resident's current password: the token's stamp changes with it, so a
+  // password reset signs out every device that logged in before.
+  const requireResident = async (req, res, next) => {
     const [scheme, token] = String(req.get('authorization') ?? '').split(' ');
     const payload = scheme === 'Bearer' && token ? verifyToken(token, secret()) : null;
-    if (!payload) return fail(res, 401, 'UNAUTHENTICATED', 'Please log in again.');
+    const resident = payload && (await store.findResidentAuth(payload.sub));
+    if (!resident || payload.pw !== passwordStamp(resident.password_hash))
+      return fail(res, 401, 'UNAUTHENTICATED', 'Please log in again.');
     req.residentId = payload.sub;
     next();
   };
