@@ -209,3 +209,33 @@ Matches the app: every table, view, constraint, index, trigger and function the 
 - `user_side` has no policy on `usr_payments` (migrations 011 and 013 are not applied there), so residents always see "not paid yet" and the mock aide cannot mark a job paid (it answers 503).
 - Migration 014 is not applied: `anon` can still `SELECT` from `usr_bookings_v`, a view that runs with its owner's rights, so anyone with the public anon key can read every booking.
 - All 3 Manongs are inactive with no accredited condo, so no request can be accepted yet.
+
+## Update 2026-12-08 (evening): re-check of the six failures, live and local
+
+Branch `fix/qa-failed-tcs` = `main` + `fix/qa-failures-and-live-db` (the dev's fixes above, which were **not yet in `main`**) + the two fixes below.
+
+### Live Render (https://mangjuan-userside.onrender.com)
+
+- **Render uses the test Supabase project.** Counter check with `pg_stat_statements`: the `/api/condos` query had run 55 times on test and 68 on main. After 7 requests to the live `/api/condos`, test read 62 (+7) and main stayed at 68. Both projects list the same one condo, so the condo list alone doesn't tell them apart. Test holds 5 residents and 2 bookings, main 0 and 0.
+- **Render still serves the code from before these fixes** (its `/js/model.js` has the old `canCancel`), so TC-25, TC-26, TC-28, TC-44 and TC-47 still fail there until this branch is merged to `main` and deployed. TC-57 can't be reproduced live, because Google sign-in is set up on Render (`/api/auth/google` redirects to Google).
+- Only checks that need no login were run live. The checks that need a login or the mock aide key (TC-25, TC-26, TC-28, TC-47) were run locally instead.
+
+### Two more fixes
+
+| TC    | Problem                                                                                                                                                                    | Fix                                                                                     |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| TC-57 | The server fix was not enough. The app sent `#google_error` to `#/home`, and the signed-out gate turned that into the welcome screen, so the resident lost the login form. | `src/web/js/actions.js`: `#google_error` now opens `#/login`, with the same message.    |
+| TC-51 | Test bug. The welcome buttons rise in after a 0.45 s entrance animation, and the test checked that they were visible straight away.                                        | `tests/e2e/app_smoke.robot`: wait until the buttons are visible, like the other suites. |
+
+### Local results on this branch
+
+- Vitest: 253 passed, 6 todo (TC-41). This includes TC-25, TC-26, TC-28, TC-44 and TC-47.
+- Robot, all suites: 15 passed, 1 skipped (TC-59, Lighthouse). TC-57 passes both checks.
+- ESLint and Prettier are clean on `src/` and `tests/`.
+
+### CI diagnosis (not fixed yet)
+
+1. **`unit` fails on `main`** (TC-44, TC-47), because the dev's fixes never reached `main`. Merging this branch fixes it, and `integration` (TC-25, TC-26, TC-28) will also pass after that.
+2. **`e2e`: TC-54, TC-55 and TC-56 ("no cancel once arrived") fail only on GitHub's Linux runner.** The error is `ElementClickInterceptedException` on the offer's **Accept** button at (230, 639). The click lands on the `<span>Cancel Request</span>` in the fixed `.f5cta` footer (`src/web/js/screens/booking.js`, `finding()`). Selenium scrolls the button to the bottom edge of the `.scroll` list, right under that footer. The window size on the runner puts the button there, but the local Windows window size doesn't. Possible fixes: add `scroll-padding-bottom` to `.f5find` so anything scrolled into view clears the footer (this also helps keyboard users), or scroll the button to the centre in the `Tap` keyword before clicking.
+3. **`integration-pg`: the schema fails to load.** The error is `psql:db/schema.sql:1423: ERROR: missing FROM-clause entry for table "usr_booking_charges"`. The policy "Aides can delete their own service Categories" on `aide_aides_service_categories` got the body of `usr_booking_charges`'s delete policy. On main it is `USING ((auth.uid() = aide_id))` (checked read-only in main's `pg_policies`). The job is skipped on `feature/**` pushes and `main` never got past `unit`, so no other run has shown this yet. It will fail on `main` once `unit` passes.
+4. TC-51 and TC-57 also failed on CI, for the same reasons as locally. They are fixed above.

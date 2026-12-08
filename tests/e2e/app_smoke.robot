@@ -11,8 +11,9 @@ Test Teardown     Close All Browsers
 TC-51 The real resident app loads, not the placeholder
     Wait Until Page Contains    Book certified Filipino technicians
     Title Should Be    Manong
-    Element Should Be Visible    css:.f5start
-    Element Should Be Visible    css:.f5have
+    # The buttons rise in after a short entrance animation.
+    Wait Until Element Is Visible    css:.f5start
+    Wait Until Element Is Visible    css:.f5have
     Page Should Not Contain    Placeholder for U01
     Page Should Not Contain Element    css:nav[aria-label="Happy path"]
 
