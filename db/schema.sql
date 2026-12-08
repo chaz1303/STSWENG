@@ -17,7 +17,15 @@ DO $roles$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'user_side') THEN CREATE ROLE user_side NOLOGIN; END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'admin_side') THEN CREATE ROLE admin_side NOLOGIN; END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'aide_side') THEN CREATE ROLE aide_side NOLOGIN; END IF;
+  -- The "OWNER TO user_side" lines need the loading user to be a member of user_side. Postgres 16+ makes
+  -- a role's creator one automatically; Postgres 15 (the CI image) doesn't.
+  IF NOT pg_has_role(current_user, 'user_side', 'USAGE') THEN
+    EXECUTE format('GRANT user_side TO %I', current_user);
+  END IF;
 END $roles$;
+-- Main's grants on schema public (user_side=UC). user_side needs CREATE there to own the tables below.
+GRANT USAGE, CREATE ON SCHEMA public TO user_side;
+GRANT USAGE ON SCHEMA public TO admin_side, aide_side;
 CREATE EXTENSION IF NOT EXISTS citext WITH SCHEMA public;
 SET LOCAL check_function_bodies = false;
 CREATE TABLE public.adm_disbursements (disbursement_id uuid NOT NULL, payroll_id uuid, aide_id uuid NOT NULL, booking_id uuid NOT NULL, grand_total numeric(12,2) NOT NULL, commission_rate numeric(5,4) NOT NULL, adjustment_fee numeric(12,2) NOT NULL, aide_gross_payment numeric(12,2) NOT NULL, payment_reference_number text, creation_date timestamp with time zone NOT NULL, processed_date timestamp with time zone, deletion_date timestamp with time zone, deleted_by uuid, disbursement_code text NOT NULL);

@@ -250,3 +250,7 @@ Branch `fix/qa-failed-tcs` = `main` + `fix/qa-failures-and-live-db` (the dev's f
 - **`integration-pg`, second error:** `unrecognized privilege type "maintain"` at `schema.sql:1535`. Main runs Postgres 17.11, but the CI image is Postgres 15, and `MAINTAIN` only exists from Postgres 17. The 82 `GRANT MAINTAIN …` lines are removed from `schema.sql`. They were Supabase's default grants to `anon`, `authenticated` and `service_role`, and the app never uses them. `ci.yml` is left as it is.
   - Checked on Postgres 16 (PGlite 0.2): the previous file gives CI's error, and the new one loads with 011 and 013.
   - `schema.sql` now differs from main by these grants. If CI moves to a Postgres 17 image, they can go back in.
+- **`integration-pg`, third error:** `must be member of role "user_side"` at the `ALTER TABLE … OWNER TO user_side` lines. CI loads as `postgres`, which is not a superuser in the Supabase image. Two changes at the top of `schema.sql`:
+  - The role block makes the loading user a member of `user_side` if it isn't one already. Postgres 15 doesn't do this for a role's creator.
+  - It also grants main's schema rights: `USAGE, CREATE` on `public` to `user_side` (main's ACL shows `user_side=UC`), and `USAGE` to `admin_side` and `aide_side`. These are no-ops on main and the test project.
+  - Checked by loading as a non-superuser with only `CREATEROLE` on Postgres 16: the file loads with 011 and 013, and the old file gives the same ownership error. Postgres 15 itself could not be run here, so the next CI run is the real check.
