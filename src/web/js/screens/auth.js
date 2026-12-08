@@ -38,7 +38,7 @@ export function welcome() {
     ${wheel()}
     <span class="f5top">TOP RATED PROS</span>
     <span class="f5pill p1">${i5('ic-bolt')}Vetted Kuya Pros</span><span class="f5pill p3">${i5('ic-clock')}Same-day Arrival</span><span class="f5pill p2">${i5('ic-shield')}Upfront Rates</span>
-    <p class="f5proof">${i5('ic-star')}Manongs <b>accredited by your condo</b></p>
+    <p class="f5proof">${i5('ic-star')}Every Manong is <b>accredited by your condo</b></p>
     <div class="f5wfoot">
       <button class="f5start" data-on="goTo" data-arg="signup"><span>Get Started</span><i>${i5('ic-arrow')}</i></button>
       <button class="f5have" data-on="goTo" data-arg="login">I already have an account</button>

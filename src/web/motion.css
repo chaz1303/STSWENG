@@ -27,9 +27,6 @@
 .sheet .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .sheet .form > .btn, .sheet .stack, .sheet > .btn { margin-top: 14px; }
 .sheet .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 6px; }
-.sheet .pass { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; background: #f4f4f4; border-radius: 14px; padding: 16px; margin-bottom: 16px; font-size: 14px; }
-.sheet .pass span { color: var(--slate); }
-.sheet .pass .code { grid-column: 1 / -1; text-align: center; font-size: 22px; letter-spacing: 0.08em; }
 .sheet .opt.on .i:last-child { color: var(--ink); }
 .btn.is-busy { opacity: 0.7; }
 .btn.is-busy span::after { content: '…'; }
@@ -76,8 +73,11 @@
 .photos label.ptile input { display: none; }
 
 /* the schedule picker inside Confirm (the original opened it in a sheet) */
-.f5sum .f4dates { overflow-x: auto; scrollbar-width: none; margin: 12px 0 0 44px; }
+/* same left edge as the Now/Later toggle and the time grid; 2px inset only so the focus ring isn't clipped */
+.f5sum .f4dates { overflow-x: auto; scrollbar-width: none; margin: 12px -2px 0 42px; padding: 2px 2px 6px; scroll-padding-left: 2px; }
 .f5sum .f4times { margin: 10px 0 0 44px; }
+/* .f5 .f5sum b sets a dark 13px label; the picked day must stay readable on its dark box */
+.f5 .f5sum .f4date b { font-size: 18px; line-height: 1.25; color: inherit; }
 
 /* screen changes slide the way the resident moved */
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 0.3s; animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1); }

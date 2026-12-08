@@ -439,14 +439,6 @@ export function pgStore(getDb) {
           [id],
         ),
       ]);
-      // The booked Manong's pass code at this condo, for the lobby guard (the gate pass).
-      const pass = booking.aide_id
-        ? await one(
-            `SELECT accreditation_pass_code AS code FROM aide_condominium_accreditations
-             WHERE aide_id = $1 AND condo_building_id = $2 AND accreditation_status = 'Accredited'`,
-            [booking.aide_id, booking.condo_id],
-          )
-        : null;
       return {
         booking,
         aide: aideRow,
@@ -454,7 +446,6 @@ export function pgStore(getDb) {
         charges,
         messages,
         attachments,
-        gate_pass: pass?.code ?? null,
       };
     },
     // A request photo, while nobody is booked yet and fewer than `max` are saved.

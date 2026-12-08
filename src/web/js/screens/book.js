@@ -43,7 +43,7 @@ export function size(catKey) {
         return html`<button class="card tier ${on ? 'on' : ''}" role="radio" aria-checked="${on}" data-on="setType" data-arg="${s.service_type}" data-key="${s.service_type}">
           <span class="aradio"></span><div class="t"><b>${t.name}</b><span class="dur">${icon('clock')}${duration(s)}</span></div>
           <p>${t.what}</p>${t.badge ? html`<span class="badge">${icon('star', 'fill')}${t.badge}</span>` : ''}
-          <div class="price"><b>${peso(s.base_price)}${t.from ? '+' : ''}</b>${t.from ? 'Starting Price' : 'Fixed base'}${t.note ? html`<small>${t.note}</small>` : ''}</div></button>`;
+          <div class="price"><b>${peso(s.base_price)}${t.from ? '+' : ''}</b>${t.from ? 'Starting price' : 'Fixed base'}${t.note ? html`<small>${t.note}</small>` : ''}</div></button>`;
       })}
     </div></div>
     ${foot(html`<button class="abtn center" data-on="goTo" data-arg="book/${catKey}/details">Add Details</button>`)}`;
@@ -64,17 +64,17 @@ export function details(catKey) {
         <div class="achips">${(SYMPTOMS[catKey] || []).map((s) => html`<button class="achip ${d.symptoms.includes(s) ? 'on' : ''}" data-on="toggleSymptom" data-arg="${s}" aria-pressed="${d.symptoms.includes(s)}" data-key="${s}">${s}</button>`)}</div>
       </section>
       <section class="card"><div class="sectitle"><span class="num">2</span>Photos of the Issue<span class="tagpill">${d.photos.length} / 3 Added</span></div>
-        <p class="small">Add photos (optional, up to 3) to help the aide diagnose faster and bring the right parts.</p>
+        <p class="small">Add photos (optional, up to 3) to help your Manong diagnose faster and bring the right parts.</p>
         <div class="photos">
           ${d.photos.map((p, i) => html`<div class="ptile has" data-key="${p.url}"><img src="${p.url}" alt="Photo ${i + 1} of the problem" /><button data-on="removePhoto" data-arg="${i}" aria-label="Remove photo ${i + 1}">${icon('x')}</button></div>`)}
           ${d.photos.length < 3 ? html`${tile('Take Photo', 'camera', true)}${d.photos.length < 2 ? tile('Upload', 'image', false) : ''}` : ''}
         </div>
       </section>
       <section class="card"><div class="sectitle"><span class="num">3</span>Notes for Manong<span class="tagpill">Optional</span></div>
-        <textarea class="abox" rows="2" maxlength="120" data-bind="draft.notes" placeholder="e.g. bring a tall ladder" aria-label="Notes for Manong">${d.notes}</textarea>
+        <textarea class="abox" rows="2" maxlength="120" data-bind="draft.notes" placeholder="e.g. please call before coming up" aria-label="Notes for Manong">${d.notes}</textarea>
       </section>
     </div></div>
-    ${foot(html`<button class="abtn center" data-on="toConfirm">Choose Your Manong</button>`)}`;
+    ${foot(html`<button class="abtn center" data-on="toConfirm">Review Booking</button>`)}`;
 }
 
 // The map card the original drew above Confirm and the queue: a still map with the resident's pin.

@@ -11,9 +11,9 @@ export const SYMPTOMS = {
 };
 // What each size covers, in the resident's words. Durations come from the contract (via /api/categories).
 export const SIZE = {
-  CHECKUP: { name: 'Quick checkup', what: 'A look, a diagnosis and small fixes' },
-  STANDARD: { name: 'Standard job', what: 'One repair or task, done properly' },
-  MAJOR: { name: 'Major job', what: 'Bigger work, parts or several fixes' },
+  CHECKUP: { name: 'Quick Checkup', what: 'A look, a diagnosis and small fixes' },
+  STANDARD: { name: 'Standard Repair', what: 'One repair or task, done properly' },
+  MAJOR: { name: 'Major Overhaul', what: 'Bigger work, parts or several fixes' },
 };
 export const duration = (s) => (s.max_minutes == null ? `${s.min_minutes / 60}+ hours` : s.min_minutes === s.max_minutes ? `About ${s.min_minutes} min` : `${s.min_minutes} to ${s.max_minutes} min`);
 

@@ -75,7 +75,7 @@ export function account() {
   const u = st.user;
   const say = (label, text, small = '') => html`<button class="f4line" data-on="say" data-arg="${text}"><span>${label}</span>${small ? html`<small>${small}</small>` : ''}${icon('chevR')}</button>`;
   return html`<div class="ohome"><div class="scroll f4acc2">
-    <header class="f4me">${avatar(u.full_name, 56)}<div class="grow"><h1>${u.full_name}</h1><p>${[String(u.mobile_number || '').replace(/^\+63/, '0'), u.email].filter(Boolean).join(' · ')}</p></div><button class="f4edit" data-on="openProfile">Edit</button></header>
+    <header class="f4me">${avatar(u.full_name, 56)}<div class="grow"><h1>${u.full_name}</h1>${u.mobile_number ? html`<p>${String(u.mobile_number).replace(/^\+63/, '0').replace(/^(\d{4})(\d{3})(\d{4})$/, '$1 $2 $3')}</p>` : ''}${u.email ? html`<p>${u.email}</p>` : ''}</div><button class="f4edit" data-on="openProfile">Edit</button></header>
     <div class="f4tiles">
       <button class="f4tile" data-on="${st.units?.length ? 'sheet' : 'openUnit'}" data-arg="units">${icon('building')}<b>Addresses</b><small>${st.units ? `${st.units.length} saved` : 'Loading…'}</small></button>
       <button class="f4tile" data-on="say" data-arg="Pay your Manong in cash or by GCash after the job.">${icon('cash')}<b>Payment</b><small>Cash or GCash</small></button>
