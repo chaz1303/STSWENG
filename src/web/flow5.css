@@ -153,7 +153,6 @@
 .f5 .f5sum p { margin: 2px 0 0; font-size: 12px; line-height: 16px; color: #504533; }
 .f5 .f5sum .ver { flex: none; margin: 0 7px 0 0; }
 .f5 .f5sum .ed { flex: none; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; }
-.f5 .f5sum .gate { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; padding: 4px 10px; border-radius: 32px; background: #efeeeb; font-size: 12px; line-height: 16px; color: #504533; }
 .f5 .f5fare { margin-top: 12px; padding: 10px 16px 16px; display: flex; flex-direction: column; gap: 12px; }
 .f5 .f5fare .hd { display: flex; justify-content: space-between; align-items: center; }
 .f5 .f5fare .hd p { margin: 0; font-size: 12px; line-height: 16px; color: #504533; }

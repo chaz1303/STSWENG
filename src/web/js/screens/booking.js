@@ -8,7 +8,7 @@ import { map } from './book.js';
 
 const PRAISE = [['⏰', 'Arrived on time'], ['🔧', 'Clean & thorough work'], ['💬', 'Courteous & polite'], ['💡', 'Helpful tips'], ['🛡️', 'Followed safety rules'], ['🏷️', 'Fair & honest pricing']];
 const catName = (k) => st.catalog?.find((c) => c.key === k)?.name || k;
-const tier = (b) => ({ CHECKUP: 'Quick Checkup', STANDARD: 'Standard Repair', MAJOR: 'Major Overhaul' })[b.service_type] || SIZE[b.service_type]?.name || '';
+const tier = (b) => SIZE[b.service_type]?.name || '';
 const loading = () => html`${canopy('Booking', '', { back: 'bookings' })}<div class="scroll"><div class="body f5skel"><div class="card"><i style="height:120px;width:100%"></i></div></div></div>`;
 
 // The original frame name for a booking, for #app's data-s (main.js).
@@ -49,7 +49,7 @@ function finding(d) {
                 <button class="yes" data-on="accept" data-arg="${o.id}" ${raw(wait ? 'disabled' : '')}>${wait ? 'Booking…' : `Accept ${first(a.full_name)} (${peso(o.price)})`}${i5('ic-arrow-brown')}</button></div></article>`;
           })
         : html`<p class="f5wait">Manongs nearby are reviewing your request. Those who accept show up here, first come first listed.</p>`}
-      <button class="f5card f5warr" data-on="say" data-arg="If the same problem comes back within 7 days, your Manong returns and redoes the labor for free."><span class="ic">${i5('ic-warranty')}</span><span class="grow"><b>Manong Labor Warranty</b><small>Every booking covers 7-day labor back guarantee</small></span>${i5('ic-chev')}</button>
+      <button class="f5card f5warr" data-on="say" data-arg="If the same problem comes back within 7 days, your Manong returns and redoes the labor for free."><span class="ic">${i5('ic-warranty')}</span><span class="grow"><b>Manong Labor Warranty</b><small>Free labor redo if it breaks again within 7 days</small></span>${i5('ic-chev')}</button>
     </div>
     <div class="f5cta"><button class="f5stop" data-on="askCancel" data-arg="${id}">${i5('ic-x-big')}<span>Cancel Request</span></button></div>`;
 }
@@ -70,9 +70,7 @@ function tracking(d) {
       <div class="abar"><i style="transform:scaleX(${pct})"></i></div>
       ${a
         ? html`<div class="greybox">${manongRow(a, a.vehicle ? html`<div style="font-size:12px;color:var(--gcash)">${a.vehicle}</div>` : '')}
-          <div class="twin"><button data-on="goTo" data-arg="b/${id}/chat">${icon('msg')}Chat Manong</button><button class="dark" data-on="call">${icon('phone')}Call Manong</button></div>
-          ${working ? '' : html`<div class="lrow" style="border-top:1px solid #e3e3e3;padding-top:12px"><span class="ic">${icon('qr')}</span><div style="flex:1"><div style="font-size:11px;color:#555">Lobby Security Gate Pass</div><b style="letter-spacing:.04em">Tap to show the guard</b></div>
-            <button class="smallbtn" data-on="sheet" data-arg="pass" data-id="${id}">${icon('qr')}Show QR</button></div>`}</div>`
+          <div class="twin"><button data-on="goTo" data-arg="b/${id}/chat">${icon('msg')}Chat Manong</button><button class="dark" data-on="call">${icon('phone')}Call Manong</button></div></div>`
         : ''}
       ${working ? bill(d) : html`<div class="greybox" style="margin:10px 0"><div class="lrow"><span class="ic">${icon('building')}</span><div><b style="font-size:14px">${b.address || 'Your unit'}</b><div style="font-size:12px;color:#555">${b.problem || (b.symptoms || []).join(', ') || 'No description'}</div></div></div></div>`}
       ${canCancel(b) ? html`<button class="agrey" data-on="askCancel" data-arg="${id}">${icon('x')}Cancel Booking</button>` : working ? html`<p class="small center" style="margin:10px 0 0">The job has started, so it can no longer be cancelled.</p>` : ''}

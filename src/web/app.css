@@ -373,9 +373,6 @@ h2.q { font-size: 20px; margin-top: 18px; }
 .unit-pick .pick span { display: grid; gap: 2px; }
 .scrim.closing { opacity: 0; }
 .scrim.closing .sheet { translate: 0 100%; transition-timing-function: cubic-bezier(0.4, 0, 1, 1); transition-duration: 0.2s; }
-.pass { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; padding: 16px; border-radius: 16px; background: var(--paper); margin-bottom: 16px; font-size: 15px; }
-.pass span { color: var(--slate); }
-.pass .code { grid-column: 1 / -1; font-size: 32px; letter-spacing: 0.12em; text-align: center; padding: 8px; background: var(--mango); border-radius: 12px; }
 
 /* ---------- toasts ---------- */
 #toasts { position: fixed; left: 0; right: 0; bottom: 96px; z-index: 40; display: grid; justify-items: center; gap: 8px; pointer-events: none; padding: 0 16px; }
